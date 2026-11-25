@@ -32,15 +32,15 @@ enum class Platform(
 enum class BlockMode(val title: String, val description: String) {
   OVERLAY_SHIELD(
     title = "Overlay Shield",
-    description = "Covers Reels & Shorts with a calm block screen and Go Back button",
+    description = "Shows a full-screen block card when you open Reels or Shorts. You must tap 'Go Back' yourself — OPEN PAL performs no automated gestures.",
   ),
   AUTO_EXIT(
-    title = "Auto-Exit (Back)",
-    description = "Automatically presses Back when you open Reels or Shorts",
+    title = "Auto-Exit (Back) ⚡ Automated",
+    description = "OPEN PAL will automatically perform a Back button press on your behalf when it detects Reels or Shorts. This gesture is performed by the Accessibility Service you granted.",
   ),
   AUTO_SCROLL(
-    title = "Auto-Scroll Past",
-    description = "Performs a swipe gesture to skip past Reels & Shorts",
+    title = "Auto-Scroll Past ⚡ Automated",
+    description = "OPEN PAL will automatically perform a swipe-up gesture on your behalf to skip past Reels or Shorts. This gesture is performed by the Accessibility Service you granted.",
   ),
 }
 

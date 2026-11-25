@@ -225,18 +225,27 @@ class OverlayService : Service() {
   }
 
   private fun buildNotification(): Notification {
-    val pendingIntent =
+    val openPendingIntent =
       PendingIntent.getActivity(
         this,
         0,
         Intent(this, MainActivity::class.java),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
       )
+    // Stop action — required by Google Unwanted Software Policy (simple removal)
+    val stopPendingIntent =
+      PendingIntent.getService(
+        this,
+        1,
+        Intent(this, OverlayService::class.java).apply { action = ACTION_STOP },
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+      )
     return NotificationCompat.Builder(this, CHANNEL_ID)
       .setSmallIcon(R.drawable.ic_openpal_shield)
       .setContentTitle(getString(R.string.overlay_notification_title))
       .setContentText(getString(R.string.overlay_notification_text))
-      .setContentIntent(pendingIntent)
+      .setContentIntent(openPendingIntent)
+      .addAction(0, getString(R.string.notification_action_stop), stopPendingIntent)
       .setOngoing(true)
       .setSilent(true)
       .build()

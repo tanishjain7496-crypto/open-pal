@@ -157,6 +157,7 @@ private fun OpenPalRoot(viewModel: OpenPalViewModel) {
           onDailyLimitSelected = viewModel::setDailyLimit,
           onThemeSelected = viewModel::setDarkThemeMode,
           onOpenPermissionsSetup = viewModel::reopenOnboarding,
+          onClearAllData = viewModel::resetAllData,
           modifier = Modifier.padding(innerPadding),
         )
     }

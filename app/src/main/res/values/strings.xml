@@ -1,8 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">OPEN PAL</string>
-    <string name="accessibility_service_label">OPEN PAL — Reels &amp; Shorts Monitor</string>
-    <string name="accessibility_service_description">OPEN PAL only inspects Instagram and YouTube screens locally on your device to count Reels/Shorts viewed for 3+ seconds and optionally block them. Zero data leaves your device.</string>
-    <string name="overlay_notification_channel_name">OPEN PAL Floating Widget</string>
-    <string name="overlay_notification_title">OPEN PAL Active</string>
-    <string name="overlay_notification_text">Ready to track &amp; block Reels and Shorts locally</string>
+
+    <!-- Accessibility Service shown in Android Settings > Accessibility -->
+    <string name="accessibility_service_label">OPEN PAL &#8211; Reels &amp; Shorts Monitor</string>
+    <string name="accessibility_service_description">OPEN PAL reads the UI structure of Instagram and YouTube ON YOUR DEVICE ONLY to: (1) count Reels/Shorts you watch for 3+ seconds, (2) show a draggable counter widget, (3) optionally display a block screen or perform automated back/scroll actions when blocking is enabled by YOU. Zero data ever leaves your device. No internet permission is requested. Disable this service at any time in Android Settings &#8250; Accessibility &#8250; Installed Apps &#8250; OPEN PAL.</string>
+
+    <!-- Foreground notification -->
+    <string name="overlay_notification_channel_name">OPEN PAL Counter Widget</string>
+    <string name="overlay_notification_title">OPEN PAL &#8211; Reels/Shorts Counter Active</string>
+    <string name="overlay_notification_text">Counting on-device only. All data stays local. Tap to open dashboard or stop the service.</string>
+    <string name="notification_action_stop">Stop Service</string>
+
+    <!-- Links -->
+    <string name="privacy_policy_url">https://github.com/tanishjain7496-crypto/open-pal/blob/main/PRIVACY_POLICY.md</string>
+    <string name="source_code_url">https://github.com/tanishjain7496-crypto/open-pal</string>
 </resources>

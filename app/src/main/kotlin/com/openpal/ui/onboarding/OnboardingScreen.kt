@@ -189,14 +189,40 @@ fun OnboardingScreen(
       )
     }
 
-    if (!permissions.allCoreGranted) {
-      TextButton(
-        onClick = onContinue,
-        modifier = Modifier.align(Alignment.CenterHorizontally),
-      ) {
-        Text("Skip for now (Preview Dashboard)")
+    // Privacy policy link — required by Google Unwanted Software Policy
+    Card(
+      colors = CardDefaults.cardColors(
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+      ),
+    ) {
+      Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+          text = "By continuing you acknowledge that OPEN PAL:",
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+          text = "• Stores Reels/Shorts view counts locally on your device only\n• Holds zero internet permission — no data ever leaves your device\n• Uses the Accessibility Service strictly to detect Reels/Shorts on Instagram and YouTube\n• Can be fully removed via Android Settings › Apps › OPEN PAL › Uninstall",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedButton(
+          onClick = {
+            context.startActivity(
+              android.content.Intent(
+                android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse("https://github.com/tanishjain7496-crypto/open-pal/blob/main/PRIVACY_POLICY.md"),
+              )
+            )
+          },
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Text("Read Full Privacy Policy")
+        }
       }
     }
+
+    Spacer(Modifier.height(4.dp))
   }
 }
 

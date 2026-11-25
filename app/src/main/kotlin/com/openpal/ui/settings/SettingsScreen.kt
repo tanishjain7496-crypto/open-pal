@@ -1,5 +1,7 @@
 package com.openpal.ui.settings
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -7,22 +9,39 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.RemoveCircle
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.openpal.model.BlockMode
@@ -39,10 +58,88 @@ fun SettingsScreen(
   onDailyLimitSelected: (Int) -> Unit,
   onThemeSelected: (DarkThemeMode) -> Unit,
   onOpenPermissionsSetup: () -> Unit,
+  onClearAllData: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val settings = state.settings
   val dailyLimitChoices = listOf(0, 15, 30, 50, 100)
+  val context = LocalContext.current
+  var showClearDataDialog by remember { mutableStateOf(false) }
+  var showUninstallGuide by remember { mutableStateOf(false) }
+
+  if (showClearDataDialog) {
+    AlertDialog(
+      onDismissRequest = { showClearDataDialog = false },
+      title = { Text("Clear All Data?", fontWeight = FontWeight.Bold) },
+      text = {
+        Text(
+          "This will permanently delete all Reels and Shorts view counts stored locally on your device. Settings preferences will be kept. This action cannot be undone.",
+          style = MaterialTheme.typography.bodyMedium,
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            onClearAllData()
+            showClearDataDialog = false
+          },
+          colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.error,
+          ),
+        ) {
+          Text("Delete All Data")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showClearDataDialog = false }) {
+          Text("Cancel")
+        }
+      },
+    )
+  }
+
+  if (showUninstallGuide) {
+    AlertDialog(
+      onDismissRequest = { showUninstallGuide = false },
+      title = { Text("How to Remove OPEN PAL", fontWeight = FontWeight.Bold) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            "Follow these steps to fully remove OPEN PAL and revert all system changes:",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+          )
+          Text(
+            "1. Revoke Accessibility Service\n   Android Settings → Accessibility → Installed Apps → OPEN PAL → toggle OFF",
+            style = MaterialTheme.typography.bodySmall,
+          )
+          Text(
+            "2. Revoke Overlay Permission\n   Android Settings → Apps → OPEN PAL → Display over other apps → toggle OFF",
+            style = MaterialTheme.typography.bodySmall,
+          )
+          Text(
+            "3. Revoke Usage Access\n   Android Settings → Apps → Special App Access → Usage access → OPEN PAL → toggle OFF",
+            style = MaterialTheme.typography.bodySmall,
+          )
+          Text(
+            "4. Uninstall the app\n   Android Settings → Apps → OPEN PAL → Uninstall\n   All local data is automatically deleted by Android on uninstall.",
+            style = MaterialTheme.typography.bodySmall,
+          )
+          Text(
+            "No files or settings persist after uninstallation.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.Medium,
+          )
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { showUninstallGuide = false }) {
+          Text("Got It")
+        }
+      },
+    )
+  }
 
   Column(
     modifier =
@@ -127,6 +224,31 @@ fun SettingsScreen(
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.SemiBold,
         )
+        // Automated-action disclosure banner shown when an automated mode is selected
+        if (settings.blockMode == BlockMode.AUTO_EXIT || settings.blockMode == BlockMode.AUTO_SCROLL) {
+          Card(
+            colors = CardDefaults.cardColors(
+              containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f),
+            ),
+          ) {
+            Row(
+              modifier = Modifier.padding(10.dp),
+              verticalAlignment = Alignment.Top,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Info,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+              )
+              Text(
+                text = "⚡ Automated Action Active: OPEN PAL will perform gestures inside Instagram or YouTube on your behalf using the Accessibility Service you granted. This only happens while blocking is enabled.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+              )
+            }
+          }
+        }
         BlockMode.entries.forEach { mode ->
           Row(
             modifier =
@@ -205,7 +327,50 @@ fun SettingsScreen(
       }
     }
 
-    // Permissions & Open Source Info
+    // Data & Privacy — Policy-mandated clear data + privacy policy link
+    Card(
+      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+      Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+          text = "Data & Privacy",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+          text =
+            "OPEN PAL stores your view counts locally on this device only. No data is ever transmitted anywhere. Zero internet permission is held by this app.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedButton(
+          onClick = {
+            context.startActivity(
+              Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/tanishjain7496-crypto/open-pal/blob/main/PRIVACY_POLICY.md"))
+            )
+          },
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Icon(Icons.Rounded.Link, contentDescription = null)
+          Spacer(Modifier.width(8.dp))
+          Text("View Privacy Policy")
+        }
+        Button(
+          onClick = { showClearDataDialog = true },
+          colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer,
+            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+          ),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Icon(Icons.Rounded.Delete, contentDescription = null)
+          Spacer(Modifier.width(8.dp))
+          Text("Clear All Data")
+        }
+      }
+    }
+
+    // Permissions & Reliability
     Card(
       colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
@@ -224,12 +389,71 @@ fun SettingsScreen(
         OutlinedButton(onClick = onOpenPermissionsSetup, modifier = Modifier.fillMaxWidth()) {
           Text("Review Permissions Setup")
         }
+      }
+    }
+
+    // Uninstall / Remove App — Policy-mandated
+    Card(
+      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+      Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-          text = "OPEN PAL v1.0.0 • Open Source (MIT License) • Zero Internet Permission",
+          text = "Remove OPEN PAL",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+          text =
+            "To fully remove OPEN PAL and revert all accessibility, overlay, and usage-access permissions, follow the step-by-step guide.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedButton(
+          onClick = { showUninstallGuide = true },
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Icon(Icons.Rounded.RemoveCircle, contentDescription = null)
+          Spacer(Modifier.width(8.dp))
+          Text("How to Uninstall")
+        }
+      }
+    }
+
+    // About
+    Card(
+      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+      Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+          text = "About",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+          text = "OPEN PAL v1.0.0",
+          style = MaterialTheme.typography.bodyMedium,
+          fontWeight = FontWeight.Medium,
+        )
+        Text(
+          text = "Open Source • MIT License • Zero Internet Permission • All data stored on-device only",
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        OutlinedButton(
+          onClick = {
+            context.startActivity(
+              Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/tanishjain7496-crypto/open-pal"))
+            )
+          },
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Icon(Icons.Rounded.Link, contentDescription = null)
+          Spacer(Modifier.width(8.dp))
+          Text("View Source Code on GitHub")
+        }
       }
     }
+
+    Spacer(Modifier.height(16.dp))
   }
 }

@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">OPEN PAL</string>
+    <string name="accessibility_service_label">OPEN PAL — Reels &amp; Shorts Monitor</string>
+    <string name="accessibility_service_description">OPEN PAL only inspects Instagram and YouTube screens locally on your device to count Reels/Shorts viewed for 3+ seconds and optionally block them. Zero data leaves your device.</string>
+    <string name="overlay_notification_channel_name">OPEN PAL Floating Widget</string>
+    <string name="overlay_notification_title">OPEN PAL Active</string>
+    <string name="overlay_notification_text">Ready to track &amp; block Reels and Shorts locally</string>
+</resources>

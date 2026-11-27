@@ -30,6 +30,8 @@ class BlockingCoordinator(
     platform: Platform,
     detection: DetectionResult,
     settings: AppSettings,
+    todayDateKey: String = "",
+    canDrawOverlay: Boolean = true,
   ): BlockDecision {
     if (!detection.isShortFormContent || !detection.isFullPlayer) {
       lastShieldPlatform = null
@@ -37,12 +39,24 @@ class BlockingCoordinator(
     }
 
     val now = clockMs()
-    if (!settings.isBlockingEnabled(platform) || settings.isSnoozed(platform, now)) {
+    val hardLocked = todayDateKey.isNotEmpty() && settings.isHardLockedOn(todayDateKey)
+    val blockingEnabled = hardLocked || settings.isBlockingEnabled(platform)
+    val snoozed = !hardLocked && settings.isSnoozed(platform, now)
+
+    if (!blockingEnabled || snoozed) {
       lastShieldPlatform = null
       return BlockDecision.None
     }
 
-    return when (settings.blockMode) {
+    val effectiveMode =
+      if (settings.blockMode == BlockMode.OVERLAY_SHIELD && !canDrawOverlay) {
+        // Fallback when overlay permission is missing or revoked so hard lock stays enforceable
+        BlockMode.AUTO_EXIT
+      } else {
+        settings.blockMode
+      }
+
+    return when (effectiveMode) {
       BlockMode.OVERLAY_SHIELD -> {
         lastShieldPlatform = platform
         BlockDecision.ShowShieldOverlay(platform)

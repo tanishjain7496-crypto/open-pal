@@ -6,6 +6,7 @@ import android.graphics.Path
 import android.view.accessibility.AccessibilityEvent
 import com.openpal.OpenPalApplication
 import com.openpal.blocking.BlockDecision
+import com.openpal.data.AppSettings
 import com.openpal.detection.DetectionResult
 import com.openpal.detection.ReelDetector
 import com.openpal.detection.ShortsDetector
@@ -21,6 +22,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Accessibility Service scoped exclusively to Instagram (`com.instagram.android`) and YouTube
@@ -51,9 +53,16 @@ class ScreenReaderService : AccessibilityService() {
     LiveSessionState.setAccessibilityConnected(true)
     if (
       PermissionHelper.hasOverlayPermission(this) &&
-        app.prefsManager.settings.value.floatingWidgetEnabled
+        (app.prefsManager.settings.value.floatingWidgetEnabled || app.prefsManager.isHardLockedToday())
     ) {
       OverlayService.ensureStarted(this)
+    }
+
+    serviceScope.launch(Dispatchers.IO) {
+      val todayTotal = app.viewRepository.getTodayTotalCount()
+      if (todayTotal >= AppSettings.HARD_LOCK_THRESHOLD) {
+        app.prefsManager.activateHardLockForToday()
+      }
     }
   }
 
@@ -62,6 +71,7 @@ class ScreenReaderService : AccessibilityService() {
     val platform = Platform.fromPackageName(pkg) ?: return
 
     val app = OpenPalApplication.from(this)
+    val todayKey = app.refreshCurrentDateKey()
     val settings = app.prefsManager.settings.value
 
     if (::appMonitor.isInitialized) {
@@ -71,13 +81,18 @@ class ScreenReaderService : AccessibilityService() {
 
     if (
       PermissionHelper.hasOverlayPermission(this) &&
-        (settings.floatingWidgetEnabled || settings.isBlockingEnabled(platform))
+        (settings.floatingWidgetEnabled || settings.isBlockingEnabledForDate(platform, todayKey))
     ) {
       OverlayService.ensureStarted(this)
     }
 
     ensureTickLoopRunning()
 
+    val detection = detectCurrentWindow(platform)
+    handleDetection(platform, detection)
+  }
+
+  private fun detectCurrentWindow(platform: Platform): DetectionResult {
     val metrics = resources.displayMetrics
     val snapshot =
       AccessibilityNodeMapper.toSnapshot(
@@ -86,14 +101,10 @@ class ScreenReaderService : AccessibilityService() {
         screenWidth = metrics.widthPixels,
         screenHeight = metrics.heightPixels,
       )
-
-    val detection =
-      when (platform) {
-        Platform.INSTAGRAM -> reelDetector.detect(snapshot)
-        Platform.YOUTUBE -> shortsDetector.detect(snapshot)
-      }
-
-    handleDetection(platform, detection)
+    return when (platform) {
+      Platform.INSTAGRAM -> reelDetector.detect(snapshot)
+      Platform.YOUTUBE -> shortsDetector.detect(snapshot)
+    }
   }
 
   override fun onInterrupt() {
@@ -109,8 +120,13 @@ class ScreenReaderService : AccessibilityService() {
     super.onDestroy()
   }
 
-  private fun handleDetection(platform: Platform, detection: DetectionResult) {
+  private fun handleDetection(
+    platform: Platform,
+    detection: DetectionResult,
+    updateTimer: Boolean = true,
+  ) {
     val app = OpenPalApplication.from(this)
+    val todayKey = app.refreshCurrentDateKey()
     val settings = app.prefsManager.settings.value
     val now = System.currentTimeMillis()
 
@@ -120,11 +136,23 @@ class ScreenReaderService : AccessibilityService() {
       return
     }
 
-    when (val decision = app.blockingCoordinator.evaluate(platform, detection, settings)) {
+    val decision =
+      app.blockingCoordinator.evaluate(
+        platform = platform,
+        detection = detection,
+        settings = settings,
+        todayDateKey = todayKey,
+        canDrawOverlay = PermissionHelper.hasOverlayPermission(this),
+      )
+
+    when (decision) {
       is BlockDecision.ShowShieldOverlay -> {
         if (lastShieldPlatform != decision.platform) {
           lastShieldPlatform = decision.platform
           app.prefsManager.incrementBlockedAttempts()
+        }
+        if (PermissionHelper.hasOverlayPermission(this)) {
+          OverlayService.ensureStarted(this)
         }
         LiveSessionState.setBlockedShieldPlatform(decision.platform)
         persistEvents(viewTimer.onLeftTargetApp())
@@ -155,10 +183,20 @@ class ScreenReaderService : AccessibilityService() {
       }
     }
 
-    val events = viewTimer.onScreenUpdate(platform, detection)
-    persistEvents(events)
-    val snap = viewTimer.snapshot()
-    LiveSessionState.setWatchState(isOnShortForm = snap.isTracking, progress = snap.progress)
+    if (updateTimer) {
+      val events = viewTimer.onScreenUpdate(platform, detection)
+      persistEvents(events)
+      val snap = viewTimer.snapshot()
+      LiveSessionState.setWatchState(isOnShortForm = snap.isTracking, progress = snap.progress)
+    }
+  }
+
+  private fun reEvaluateActiveWindowBlocking() {
+    val pkg = rootInActiveWindow?.packageName?.toString()
+    val platform =
+      Platform.fromPackageName(pkg) ?: LiveSessionState.state.value.activePlatform ?: return
+    val detection = detectCurrentWindow(platform)
+    handleDetection(platform = platform, detection = detection, updateTimer = false)
   }
 
   private fun ensureTickLoopRunning() {
@@ -167,6 +205,9 @@ class ScreenReaderService : AccessibilityService() {
       serviceScope.launch {
         while (isActive) {
           delay(TIMER_TICK_MS)
+
+          val app = OpenPalApplication.from(this@ScreenReaderService)
+          app.refreshCurrentDateKey()
 
           // Verify target app is still active so exiting resets timer & hides widget promptly
           val stillInTargetApp =
@@ -179,6 +220,14 @@ class ScreenReaderService : AccessibilityService() {
           if (!stillInTargetApp) {
             onLeftAppInternal()
             break
+          }
+
+          if (
+            app.prefsManager.isHardLockedToday() &&
+              LiveSessionState.state.value.blockedShieldPlatform == null &&
+              System.currentTimeMillis() >= suppressBlockingUntilMs
+          ) {
+            reEvaluateActiveWindowBlocking()
           }
 
           val events = viewTimer.tick()
@@ -202,15 +251,20 @@ class ScreenReaderService : AccessibilityService() {
 
   private fun persistEvents(events: List<com.openpal.detection.CountedViewEvent>) {
     if (events.isEmpty()) return
-    val repo = OpenPalApplication.from(this).viewRepository
+    val app = OpenPalApplication.from(this)
     serviceScope.launch(Dispatchers.IO) {
       for (event in events) {
-        repo.recordView(
+        app.viewRepository.recordView(
           platform = event.platform,
           contentSignature = event.contentSignature,
           watchedDurationMs = event.watchedDurationMs,
           timestampMs = event.countedAtMs,
         )
+      }
+      val todayTotal = app.viewRepository.getTodayTotalCount()
+      if (todayTotal >= AppSettings.HARD_LOCK_THRESHOLD) {
+        app.prefsManager.activateHardLockForToday()
+        withContext(Dispatchers.Main) { reEvaluateActiveWindowBlocking() }
       }
     }
   }

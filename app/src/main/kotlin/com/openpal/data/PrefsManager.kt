@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import com.openpal.model.BlockMode
 import com.openpal.model.DarkThemeMode
 import com.openpal.model.Platform
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,12 +27,19 @@ data class AppSettings(
   val youtubeSnoozeUntilMs: Long = 0L,
   val widgetPosX: Int = DEFAULT_WIDGET_X,
   val widgetPosY: Int = DEFAULT_WIDGET_Y,
+  val hardLockedDateKey: String = "",
 ) {
+  fun isHardLockedOn(dateKey: String): Boolean =
+    dateKey.isNotEmpty() && hardLockedDateKey.isNotEmpty() && hardLockedDateKey == dateKey
+
   fun isBlockingEnabled(platform: Platform): Boolean =
     when (platform) {
       Platform.INSTAGRAM -> blockInstagramReels
       Platform.YOUTUBE -> blockYouTubeShorts
     }
+
+  fun isBlockingEnabledForDate(platform: Platform, dateKey: String): Boolean =
+    isHardLockedOn(dateKey) || isBlockingEnabled(platform)
 
   fun isSnoozed(platform: Platform, nowMs: Long): Boolean {
     val snoozeUntil =
@@ -41,6 +50,11 @@ data class AppSettings(
     return nowMs < snoozeUntil
   }
 
+  fun isSnoozedForDate(platform: Platform, nowMs: Long, dateKey: String): Boolean {
+    if (isHardLockedOn(dateKey)) return false
+    return isSnoozed(platform, nowMs)
+  }
+
   val thresholdMs: Long
     get() = viewThresholdSeconds.coerceIn(1, 15) * 1000L
 
@@ -48,22 +62,34 @@ data class AppSettings(
     const val DEFAULT_THRESHOLD_SECONDS = 3
     const val DEFAULT_WIDGET_X = 24
     const val DEFAULT_WIDGET_Y = 260
+    const val HARD_LOCK_THRESHOLD = 300
+
+    fun currentLocalDateKey(): String = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
   }
 }
 
-class PrefsManager(context: Context) {
+class PrefsManager(
+  context: Context,
+  private val dateKeyProvider: () -> String = { AppSettings.currentLocalDateKey() },
+) {
   private val prefs: SharedPreferences =
     context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
   private val _settings = MutableStateFlow(readSettings())
   val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
+  fun currentDateKey(): String = dateKeyProvider()
+
+  fun isHardLockedToday(): Boolean = _settings.value.isHardLockedOn(currentDateKey())
+
   private fun readSettings(): AppSettings {
     val blockModeName = prefs.getString(KEY_BLOCK_MODE, BlockMode.OVERLAY_SHIELD.name)
     val themeName = prefs.getString(KEY_DARK_THEME_MODE, DarkThemeMode.LIGHT.name)
+    val lockedDateKey = prefs.getString(KEY_HARD_LOCKED_DATE_KEY, "") ?: ""
+    val lockedToday = lockedDateKey.isNotEmpty() && lockedDateKey == dateKeyProvider()
     return AppSettings(
-      blockInstagramReels = prefs.getBoolean(KEY_BLOCK_IG_REELS, false),
-      blockYouTubeShorts = prefs.getBoolean(KEY_BLOCK_YT_SHORTS, false),
+      blockInstagramReels = lockedToday || prefs.getBoolean(KEY_BLOCK_IG_REELS, false),
+      blockYouTubeShorts = lockedToday || prefs.getBoolean(KEY_BLOCK_YT_SHORTS, false),
       blockMode =
         BlockMode.entries.firstOrNull { it.name == blockModeName } ?: BlockMode.OVERLAY_SHIELD,
       viewThresholdSeconds =
@@ -74,24 +100,66 @@ class PrefsManager(context: Context) {
         DarkThemeMode.entries.firstOrNull { it.name == themeName } ?: DarkThemeMode.LIGHT,
       onboardingCompleted = prefs.getBoolean(KEY_ONBOARDING_COMPLETED, false),
       blockedAttemptsCount = prefs.getInt(KEY_BLOCKED_ATTEMPTS, 0).coerceAtLeast(0),
-      instagramSnoozeUntilMs = prefs.getLong(KEY_IG_SNOOZE_UNTIL, 0L),
-      youtubeSnoozeUntilMs = prefs.getLong(KEY_YT_SNOOZE_UNTIL, 0L),
+      instagramSnoozeUntilMs = if (lockedToday) 0L else prefs.getLong(KEY_IG_SNOOZE_UNTIL, 0L),
+      youtubeSnoozeUntilMs = if (lockedToday) 0L else prefs.getLong(KEY_YT_SNOOZE_UNTIL, 0L),
       widgetPosX = prefs.getInt(KEY_WIDGET_X, AppSettings.DEFAULT_WIDGET_X),
       widgetPosY = prefs.getInt(KEY_WIDGET_Y, AppSettings.DEFAULT_WIDGET_Y),
+      hardLockedDateKey = lockedDateKey,
     )
   }
 
+  /**
+   * Activates the unbreakable daily hard lock for today's calendar date:
+   * - Records [hardLockedDateKey] so even resetting stats cannot lift it today.
+   * - Forces blocking ON for both Instagram Reels and YouTube Shorts.
+   * - Clears any active snooze windows immediately.
+   */
+  fun activateHardLockForToday() {
+    val todayKey = currentDateKey()
+    val current = _settings.value
+    if (
+      current.isHardLockedOn(todayKey) &&
+        current.blockInstagramReels &&
+        current.blockYouTubeShorts &&
+        current.instagramSnoozeUntilMs == 0L &&
+        current.youtubeSnoozeUntilMs == 0L
+    ) {
+      return
+    }
+
+    prefs
+      .edit()
+      .putString(KEY_HARD_LOCKED_DATE_KEY, todayKey)
+      .putBoolean(KEY_BLOCK_IG_REELS, true)
+      .putBoolean(KEY_BLOCK_YT_SHORTS, true)
+      .putLong(KEY_IG_SNOOZE_UNTIL, 0L)
+      .putLong(KEY_YT_SNOOZE_UNTIL, 0L)
+      .apply()
+
+    _settings.update {
+      it.copy(
+        hardLockedDateKey = todayKey,
+        blockInstagramReels = true,
+        blockYouTubeShorts = true,
+        instagramSnoozeUntilMs = 0L,
+        youtubeSnoozeUntilMs = 0L,
+      )
+    }
+  }
+
   fun setBlocking(platform: Platform, enabled: Boolean) {
+    // Hard lock prevents disabling blocking for either platform on the locked day.
+    val effectiveEnabled = if (isHardLockedToday()) true else enabled
     val key =
       when (platform) {
         Platform.INSTAGRAM -> KEY_BLOCK_IG_REELS
         Platform.YOUTUBE -> KEY_BLOCK_YT_SHORTS
       }
-    prefs.edit().putBoolean(key, enabled).apply()
+    prefs.edit().putBoolean(key, effectiveEnabled).apply()
     _settings.update { current ->
       when (platform) {
-        Platform.INSTAGRAM -> current.copy(blockInstagramReels = enabled)
-        Platform.YOUTUBE -> current.copy(blockYouTubeShorts = enabled)
+        Platform.INSTAGRAM -> current.copy(blockInstagramReels = effectiveEnabled)
+        Platform.YOUTUBE -> current.copy(blockYouTubeShorts = effectiveEnabled)
       }
     }
   }
@@ -140,6 +208,9 @@ class PrefsManager(context: Context) {
   }
 
   fun snoozeBlocking(platform: Platform, untilEpochMs: Long) {
+    // Hard lock rejects any non-zero snooze window so locked users cannot temporarily unblock.
+    if (isHardLockedToday() && untilEpochMs > 0L) return
+
     val key =
       when (platform) {
         Platform.INSTAGRAM -> KEY_IG_SNOOZE_UNTIL
@@ -174,5 +245,6 @@ class PrefsManager(context: Context) {
     const val KEY_YT_SNOOZE_UNTIL = "yt_snooze_until"
     const val KEY_WIDGET_X = "widget_x"
     const val KEY_WIDGET_Y = "widget_y"
+    const val KEY_HARD_LOCKED_DATE_KEY = "hard_locked_date_key"
   }
 }

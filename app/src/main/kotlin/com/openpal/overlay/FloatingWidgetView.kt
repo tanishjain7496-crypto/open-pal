@@ -106,10 +106,16 @@ class FloatingWidgetView(
     setExpanded(false)
   }
 
-  fun render(runtime: LiveRuntimeState, totals: PlatformTotals, settings: AppSettings) {
+  fun render(
+    runtime: LiveRuntimeState,
+    totals: PlatformTotals,
+    settings: AppSettings,
+    todayDateKey: String = AppSettings.currentLocalDateKey(),
+  ) {
     val active = runtime.activePlatform
     val mood = BrainMood.fromCount(totals.totalCount)
-    val hardLocked = totals.totalCount >= HARD_LOCK_THRESHOLD
+    val hardLocked =
+      totals.totalCount >= AppSettings.HARD_LOCK_THRESHOLD || settings.isHardLockedOn(todayDateKey)
     moodEmojiView.text =
       when (mood) {
         BrainMood.HAPPY -> "😄"
@@ -118,10 +124,11 @@ class FloatingWidgetView(
       }
     totalCountView.text = totals.totalCount.toString()
     platformTagView.text =
-      when (active) {
-        Platform.INSTAGRAM -> "IG"
-        Platform.YOUTUBE -> "YT"
-        null -> "PAL"
+      when {
+        hardLocked && active != null -> "${if (active == Platform.INSTAGRAM) "IG" else "YT"}🔒"
+        active == Platform.INSTAGRAM -> "IG"
+        active == Platform.YOUTUBE -> "YT"
+        else -> "PAL"
       }
 
     if (runtime.isOnShortFormContent) {
@@ -135,7 +142,8 @@ class FloatingWidgetView(
 
     liveStatusView.text =
       when {
-        hardLocked -> "🔒 Hard Locked until midnight (${totals.totalCount}/$HARD_LOCK_THRESHOLD reels)"
+        hardLocked ->
+          "🔒 Hard Locked until midnight (${totals.totalCount}/${AppSettings.HARD_LOCK_THRESHOLD})"
         !runtime.isAccessibilityConnected -> "Enable Accessibility Service to count"
         runtime.isOnShortFormContent -> "Counting ${active?.contentNounSingular ?: "video"} (${settings.viewThresholdSeconds}s rule)..."
         active != null -> "Watching ${active.displayName} • Ready"
@@ -157,6 +165,8 @@ class FloatingWidgetView(
     blockYtSwitch.isChecked = if (hardLocked) true else settings.blockYouTubeShorts
     blockIgSwitch.isEnabled = !hardLocked
     blockYtSwitch.isEnabled = !hardLocked
+    blockIgSwitch.text = if (hardLocked) "Locked" else "Block"
+    blockYtSwitch.text = if (hardLocked) "Locked" else "Block"
     suppressSwitchCallbacks = false
   }
 
@@ -213,10 +223,5 @@ class FloatingWidgetView(
         else -> false
       }
     }
-  }
-
-  companion object {
-    /** Must match OpenPalUiState.HARD_LOCK_THRESHOLD */
-    const val HARD_LOCK_THRESHOLD = 300
   }
 }

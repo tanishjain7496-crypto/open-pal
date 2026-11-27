@@ -18,10 +18,13 @@ import com.openpal.state.LiveRuntimeState
 import com.openpal.state.LiveSessionState
 import com.openpal.util.PermissionHelper
 import com.openpal.util.PermissionStatus
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -38,6 +41,7 @@ data class OpenPalUiState(
   val stats: DashboardStatsBundle = DashboardStatsBundle(),
   val permissions: PermissionStatus = PermissionStatus(),
   val selectedRange: TimeRange = TimeRange.TODAY,
+  val currentDateKey: String = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE),
 ) {
   val selectedTotals: PlatformTotals
     get() =
@@ -49,15 +53,16 @@ data class OpenPalUiState(
       }
 
   /**
-   * Hard lock fires once today's combined Reels + Shorts count reaches HARD_LOCK_THRESHOLD.
-   * While active: blocking cannot be disabled on any surface. Resets at midnight automatically
-   * because [stats.today] is scoped to the current calendar date.
+   * Hard lock fires once today's combined Reels + Shorts count reaches [HARD_LOCK_THRESHOLD]
+   * and remains persisted for [currentDateKey] even if counters are reset.
+   * Unlocks automatically at midnight when [currentDateKey] advances.
    */
   val isHardLocked: Boolean
-    get() = stats.today.totalCount >= HARD_LOCK_THRESHOLD
+    get() =
+      stats.today.totalCount >= HARD_LOCK_THRESHOLD || settings.isHardLockedOn(currentDateKey)
 
   companion object {
-    const val HARD_LOCK_THRESHOLD = 300
+    const val HARD_LOCK_THRESHOLD = AppSettings.HARD_LOCK_THRESHOLD
   }
 }
 
@@ -65,6 +70,7 @@ class OpenPalViewModel(
   private val repository: ViewRepository,
   private val prefsManager: PrefsManager,
   runtimeStateFlow: StateFlow<LiveRuntimeState> = LiveSessionState.state,
+  private val dateKeyFlow: StateFlow<String> = MutableStateFlow(AppSettings.currentLocalDateKey()),
 ) : ViewModel() {
 
   private val selectedRange = MutableStateFlow(TimeRange.TODAY)
@@ -77,34 +83,49 @@ class OpenPalViewModel(
       monthFlow = repository.observeMonthTotals(),
       allTimeFlow = repository.observeAllTimeTotals(),
       weeklySeriesFlow = repository.observeWeeklyDailySeries(),
-    )
+    ).onEach { stats ->
+      if (stats.today.totalCount >= OpenPalUiState.HARD_LOCK_THRESHOLD) {
+        prefsManager.activateHardLockForToday()
+      }
+    }
+
+  private val settingsAndDateFlow =
+    combine(prefsManager.settings, dateKeyFlow) { settings, dateKey -> settings to dateKey }
 
   val uiState: StateFlow<OpenPalUiState> =
     combine(
-      prefsManager.settings,
+      settingsAndDateFlow,
       runtimeStateFlow,
       permissions,
       selectedRange,
       statsFlow,
-    ) { settings, runtime, perms, range, stats ->
+    ) { (settings, dateKey), runtime, perms, range, stats ->
       OpenPalUiState(
         settings = settings,
         runtime = runtime,
         stats = stats,
         permissions = perms,
         selectedRange = range,
+        currentDateKey = dateKey,
       )
     }.stateIn(
       scope = viewModelScope,
       started = SharingStarted.WhileSubscribed(5000),
-      initialValue = OpenPalUiState(settings = prefsManager.settings.value),
+      initialValue =
+        OpenPalUiState(
+          settings = prefsManager.settings.value,
+          currentDateKey = dateKeyFlow.value,
+        ),
     )
 
   fun refreshPermissions(context: Context) {
     val status = PermissionHelper.checkAll(context)
     permissions.value = status
     val settings = prefsManager.settings.value
-    if (status.hasOverlayPermission && settings.floatingWidgetEnabled) {
+    if (
+      status.hasOverlayPermission &&
+        (settings.floatingWidgetEnabled || uiState.value.isHardLocked)
+    ) {
       OverlayService.ensureStarted(context)
     }
   }
@@ -114,17 +135,15 @@ class OpenPalViewModel(
   }
 
   fun setBlocking(platform: Platform, enabled: Boolean) {
-    // Hard lock: if today's total count has hit the threshold, blocking can never be disabled.
+    // Hard lock: if locked today, blocking stays ON and cannot be disabled on any surface.
     val effectiveEnabled = if (uiState.value.isHardLocked) true else enabled
     prefsManager.setBlocking(platform, effectiveEnabled)
     if (effectiveEnabled) {
-      prefsManager.snoozeBlocking(platform, 0L) // clear any snooze so block is instant
+      prefsManager.snoozeBlocking(platform, 0L)
     }
   }
 
   fun clearSnooze(platform: Platform) {
-    // No-op when hard-locked — snooze must not bypass the lock
-    if (uiState.value.isHardLocked) return
     prefsManager.snoozeBlocking(platform, 0L)
   }
 
@@ -142,6 +161,7 @@ class OpenPalViewModel(
       OverlayService.ensureStarted(context)
     } else if (
       !enabled &&
+        !uiState.value.isHardLocked &&
         !prefsManager.settings.value.blockInstagramReels &&
         !prefsManager.settings.value.blockYouTubeShorts
     ) {
@@ -179,10 +199,15 @@ class OpenPalViewModel(
   class Factory(
     private val repository: ViewRepository,
     private val prefsManager: PrefsManager,
+    private val dateKeyFlow: StateFlow<String> = MutableStateFlow(AppSettings.currentLocalDateKey()),
   ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
-      return OpenPalViewModel(repository, prefsManager) as T
+      return OpenPalViewModel(
+        repository = repository,
+        prefsManager = prefsManager,
+        dateKeyFlow = dateKeyFlow,
+      ) as T
     }
   }
 }

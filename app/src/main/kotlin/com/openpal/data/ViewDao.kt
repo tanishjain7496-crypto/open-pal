@@ -56,6 +56,9 @@ interface ViewDao {
   @Query("SELECT * FROM view_entries ORDER BY timestampMs DESC")
   suspend fun getAllEntriesOnce(): List<ViewEntry>
 
+  @Query("SELECT COUNT(*) FROM view_entries WHERE dateKey = :dateKey")
+  suspend fun getTotalCountForDate(dateKey: String): Int
+
   @Query("DELETE FROM view_entries WHERE dateKey = :dateKey")
   suspend fun deleteByDate(dateKey: String)
 

@@ -24,7 +24,6 @@ import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -282,7 +281,13 @@ fun DashboardScreen(
       onDismissRequest = { showResetDialog = false },
       title = { Text("Reset Counters") },
       text = {
-        Text("Do you want to clear only today's counts or reset all recorded counts?")
+        Text(
+          if (state.isHardLocked) {
+            "Do you want to clear only today's counts or reset all recorded counts?\n\nNote: Today's 300-reel hard lock will stay active until midnight even after resetting counters."
+          } else {
+            "Do you want to clear only today's counts or reset all recorded counts?"
+          },
+        )
       },
       confirmButton = {
         Button(
@@ -321,8 +326,12 @@ private fun StatusBanner(
 ) {
   val ready = state.permissions.allCoreGranted && state.runtime.isAccessibilityConnected
   val bgColor =
-    if (ready) HoneyAmber.copy(alpha = 0.14f) else ApricotGold.copy(alpha = 0.18f)
-  val iconTint = if (ready) MarigoldOrange else SunsetOrange
+    when {
+      !ready -> ApricotGold.copy(alpha = 0.18f)
+      state.isHardLocked -> SunsetOrange.copy(alpha = 0.14f)
+      else -> HoneyAmber.copy(alpha = 0.14f)
+    }
+  val iconTint = if (ready && !state.isHardLocked) MarigoldOrange else SunsetOrange
 
   Surface(
     shape = RoundedCornerShape(18.dp),
@@ -334,7 +343,12 @@ private fun StatusBanner(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Icon(
-        imageVector = if (ready) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
+        imageVector =
+          when {
+            !ready -> Icons.Rounded.WarningAmber
+            state.isHardLocked -> Icons.Rounded.Lock
+            else -> Icons.Rounded.CheckCircle
+          },
         contentDescription = null,
         tint = iconTint,
         modifier = Modifier.size(22.dp),
@@ -344,11 +358,13 @@ private fun StatusBanner(
         Text(
           text =
             when {
-              ready && state.settings.floatingWidgetEnabled ->
+              !ready && !state.permissions.hasOverlayPermission ->
+                "Overlay permission needed for floating widget"
+              !ready -> "Enable Accessibility Service to read Reels/Shorts"
+              state.isHardLocked -> "300-Reel Hard Lock Active • Unblock disabled today"
+              state.settings.floatingWidgetEnabled ->
                 "Ready • Widget pops up on Instagram & YouTube"
-              ready -> "Monitoring Active (Floating widget hidden)"
-              !state.permissions.hasOverlayPermission -> "Overlay permission needed for floating widget"
-              else -> "Enable Accessibility Service to read Reels/Shorts"
+              else -> "Monitoring Active (Floating widget hidden)"
             },
           style = MaterialTheme.typography.labelLarge,
           fontWeight = FontWeight.SemiBold,
@@ -356,8 +372,11 @@ private fun StatusBanner(
         )
         Text(
           text =
-            if (ready) "Counting after ${state.settings.viewThresholdSeconds}s • 100% local"
-            else "Tap Setup to finish permissions",
+            when {
+              !ready -> "Tap Setup to finish permissions"
+              state.isHardLocked -> "Instagram Reels & YouTube Shorts stay locked until midnight"
+              else -> "Counting after ${state.settings.viewThresholdSeconds}s • 100% local"
+            },
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -483,7 +502,7 @@ private fun PlatformCard(
         }
       }
 
-      if (blockingEnabled && isSnoozed) {
+      if (!isHardLocked && blockingEnabled && isSnoozed) {
         Surface(
           shape = RoundedCornerShape(12.dp),
           color = HoneyAmber.copy(alpha = 0.16f),

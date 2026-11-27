@@ -51,12 +51,23 @@ class BlockOverlayView(
     openSettingsButton.setOnClickListener { onOpenAppRequested() }
   }
 
-  fun show(platform: Platform, totalBlockedCount: Int) {
+  fun show(platform: Platform, totalBlockedCount: Int, isHardLocked: Boolean = false) {
     currentPlatform = platform
-    titleView.text = "${platform.displayName} ${platform.contentNounPlural} Blocked"
-    subtitleView.text =
-      "OPEN PAL blocked ${platform.contentNounPlural} to keep your focus protected. Tap below to head back."
-    statsView.text = "Protected you $totalBlockedCount ${if (totalBlockedCount == 1) "time" else "times"}"
+    if (isHardLocked) {
+      titleView.text = "${platform.displayName} ${platform.contentNounPlural} Hard-Locked"
+      subtitleView.text =
+        "Daily 300-reel limit reached. Unblocking Instagram & YouTube short-form video is disabled until midnight."
+      statsView.text =
+        "🔒 Hard Lock Active • Protected you $totalBlockedCount ${if (totalBlockedCount == 1) "time" else "times"}"
+      snoozeButton.visibility = View.GONE
+    } else {
+      titleView.text = "${platform.displayName} ${platform.contentNounPlural} Blocked"
+      subtitleView.text =
+        "OPEN PAL blocked ${platform.contentNounPlural} to keep your focus protected. Tap below to head back."
+      statsView.text =
+        "Protected you $totalBlockedCount ${if (totalBlockedCount == 1) "time" else "times"}"
+      snoozeButton.visibility = View.VISIBLE
+    }
     leaveButton.text = "Leave ${platform.contentNounPlural}"
 
     if (!isAttached) {

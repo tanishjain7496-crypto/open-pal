@@ -59,4 +59,51 @@ class BlockingCoordinatorTest {
     val second = coordinator.evaluate(Platform.INSTAGRAM, activePlayerDetection, settings)
     assertTrue(second is BlockDecision.PerformBackAction)
   }
+
+  @Test
+  fun hardLockedDate_forcesBlockingEvenWhenPlatformTogglesOffAndSnoozed() {
+    val nowMs = 50_000L
+    val coordinator = BlockingCoordinator(clockMs = { nowMs })
+    val lockedDate = "2026-11-27"
+    val settings =
+      AppSettings(
+        blockInstagramReels = false,
+        blockYouTubeShorts = false,
+        instagramSnoozeUntilMs = nowMs + 120_000L,
+        youtubeSnoozeUntilMs = nowMs + 120_000L,
+        blockMode = BlockMode.OVERLAY_SHIELD,
+        hardLockedDateKey = lockedDate,
+      )
+
+    assertEquals(
+      BlockDecision.ShowShieldOverlay(Platform.INSTAGRAM),
+      coordinator.evaluate(Platform.INSTAGRAM, activePlayerDetection, settings, todayDateKey = lockedDate),
+    )
+    assertEquals(
+      BlockDecision.ShowShieldOverlay(Platform.YOUTUBE),
+      coordinator.evaluate(Platform.YOUTUBE, activePlayerDetection, settings, todayDateKey = lockedDate),
+    )
+
+    // Unlocks once the calendar day rolls over
+    assertEquals(
+      BlockDecision.None,
+      coordinator.evaluate(Platform.INSTAGRAM, activePlayerDetection, settings, todayDateKey = "2026-11-28"),
+    )
+  }
+
+  @Test
+  fun overlayShieldWithoutOverlayPermission_fallsBackToPerformBackAction() {
+    val coordinator = BlockingCoordinator(clockMs = { 5_000L })
+    val settings = AppSettings(blockMode = BlockMode.OVERLAY_SHIELD, hardLockedDateKey = "2026-11-27")
+
+    val decision =
+      coordinator.evaluate(
+        platform = Platform.YOUTUBE,
+        detection = activePlayerDetection,
+        settings = settings,
+        todayDateKey = "2026-11-27",
+        canDrawOverlay = false,
+      )
+    assertTrue(decision is BlockDecision.PerformBackAction)
+  }
 }

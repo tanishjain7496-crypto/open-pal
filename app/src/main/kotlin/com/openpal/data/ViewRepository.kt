@@ -5,8 +5,11 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 /** Totals across both platforms for a time range. */
@@ -147,6 +150,8 @@ interface ViewRepository {
     timestampMs: Long = System.currentTimeMillis(),
   )
 
+  suspend fun getTodayTotalCount(): Int
+
   suspend fun resetToday()
 
   suspend fun resetPlatform(platform: Platform)
@@ -158,46 +163,57 @@ interface ViewRepository {
   suspend fun exportJson(): String
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class DefaultViewRepository(
   private val dao: ViewDao,
   private val zoneProvider: () -> ZoneId = { ZoneId.systemDefault() },
   private val todayProvider: () -> LocalDate = { LocalDate.now(zoneProvider()) },
+  private val dateKeyFlow: Flow<String>? = null,
 ) : ViewRepository {
 
-  override fun observeTodayTotals(): Flow<PlatformTotals> {
-    val todayKey = StatsAggregator.formatDateKey(todayProvider())
-    return dao.observeCountsForDate(todayKey).map(StatsAggregator::toPlatformTotals)
-  }
+  private fun activeDateKeyFlow(): Flow<String> =
+    dateKeyFlow ?: flowOf(StatsAggregator.formatDateKey(todayProvider()))
 
-  override fun observeWeekTotals(): Flow<PlatformTotals> {
-    val startKey = StatsAggregator.formatDateKey(todayProvider().minusDays(6))
-    return dao.observeCountsSinceDate(startKey).map(StatsAggregator::toPlatformTotals)
-  }
+  override fun observeTodayTotals(): Flow<PlatformTotals> =
+    activeDateKeyFlow().flatMapLatest { todayKey ->
+      dao.observeCountsForDate(todayKey).map(StatsAggregator::toPlatformTotals)
+    }
 
-  override fun observeMonthTotals(): Flow<PlatformTotals> {
-    val startKey = StatsAggregator.formatDateKey(todayProvider().minusDays(29))
-    return dao.observeCountsSinceDate(startKey).map(StatsAggregator::toPlatformTotals)
-  }
+  override fun observeWeekTotals(): Flow<PlatformTotals> =
+    activeDateKeyFlow().flatMapLatest { todayKey ->
+      val today = LocalDate.parse(todayKey)
+      val startKey = StatsAggregator.formatDateKey(today.minusDays(6))
+      dao.observeCountsSinceDate(startKey).map(StatsAggregator::toPlatformTotals)
+    }
+
+  override fun observeMonthTotals(): Flow<PlatformTotals> =
+    activeDateKeyFlow().flatMapLatest { todayKey ->
+      val today = LocalDate.parse(todayKey)
+      val startKey = StatsAggregator.formatDateKey(today.minusDays(29))
+      dao.observeCountsSinceDate(startKey).map(StatsAggregator::toPlatformTotals)
+    }
 
   override fun observeAllTimeTotals(): Flow<PlatformTotals> {
     return dao.observeAllTimeCounts().map(StatsAggregator::toPlatformTotals)
   }
 
-  override fun observeWeeklyDailySeries(): Flow<List<DailyBreakdownItem>> {
-    val today = todayProvider()
-    val startKey = StatsAggregator.formatDateKey(today.minusDays(6))
-    return dao.observeDailyBreakdownSince(startKey).map { rows ->
-      StatsAggregator.buildDailySeries(rows = rows, endDate = today, days = 7)
+  override fun observeWeeklyDailySeries(): Flow<List<DailyBreakdownItem>> =
+    activeDateKeyFlow().flatMapLatest { todayKey ->
+      val today = LocalDate.parse(todayKey)
+      val startKey = StatsAggregator.formatDateKey(today.minusDays(6))
+      dao.observeDailyBreakdownSince(startKey).map { rows ->
+        StatsAggregator.buildDailySeries(rows = rows, endDate = today, days = 7)
+      }
     }
-  }
 
-  override fun observeMonthlyDailySeries(): Flow<List<DailyBreakdownItem>> {
-    val today = todayProvider()
-    val startKey = StatsAggregator.formatDateKey(today.minusDays(29))
-    return dao.observeDailyBreakdownSince(startKey).map { rows ->
-      StatsAggregator.buildDailySeries(rows = rows, endDate = today, days = 30)
+  override fun observeMonthlyDailySeries(): Flow<List<DailyBreakdownItem>> =
+    activeDateKeyFlow().flatMapLatest { todayKey ->
+      val today = LocalDate.parse(todayKey)
+      val startKey = StatsAggregator.formatDateKey(today.minusDays(29))
+      dao.observeDailyBreakdownSince(startKey).map { rows ->
+        StatsAggregator.buildDailySeries(rows = rows, endDate = today, days = 30)
+      }
     }
-  }
 
   override fun observeRecentEntries(limit: Int): Flow<List<ViewEntry>> =
     dao.observeRecentEntries(limit)
@@ -219,6 +235,9 @@ class DefaultViewRepository(
       )
     )
   }
+
+  override suspend fun getTodayTotalCount(): Int =
+    dao.getTotalCountForDate(StatsAggregator.formatDateKey(todayProvider()))
 
   override suspend fun resetToday() {
     dao.deleteByDate(StatsAggregator.formatDateKey(todayProvider()))

@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.RemoveCircle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -40,13 +41,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.openpal.model.BlockMode
 import com.openpal.model.DarkThemeMode
 import com.openpal.ui.OpenPalUiState
+import com.openpal.ui.theme.SunsetOrange
 import kotlin.math.roundToInt
 
 @Composable
@@ -73,7 +74,11 @@ fun SettingsScreen(
       title = { Text("Clear All Data?", fontWeight = FontWeight.Bold) },
       text = {
         Text(
-          "This will permanently delete all Reels and Shorts view counts stored locally on your device. Settings preferences will be kept. This action cannot be undone.",
+          if (state.isHardLocked) {
+            "This will permanently delete all Reels and Shorts view counts stored locally on your device. Settings preferences will be kept.\n\nNote: Today's 300-reel hard lock remains active until midnight even after clearing data."
+          } else {
+            "This will permanently delete all Reels and Shorts view counts stored locally on your device. Settings preferences will be kept. This action cannot be undone."
+          },
           style = MaterialTheme.typography.bodyMedium,
         )
       },
@@ -149,6 +154,30 @@ fun SettingsScreen(
         .padding(horizontal = 16.dp, vertical = 14.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
+    if (state.isHardLocked) {
+      Card(
+        colors = CardDefaults.cardColors(containerColor = SunsetOrange.copy(alpha = 0.14f)),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(14.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Lock,
+            contentDescription = null,
+            tint = SunsetOrange,
+          )
+          Text(
+            text = "300-Reel Hard Lock Active: Instagram Reels & YouTube Shorts blocking stays locked ON until midnight.",
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            color = SunsetOrange,
+          )
+        }
+      }
+    }
+
     // Floating Widget Card
     Card(
       colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),

@@ -49,8 +49,16 @@ class OverlayService : Service() {
   private var floatingWidget: FloatingWidgetView? = null
   private var blockOverlay: BlockOverlayView? = null
   private var monitorJob: Job? = null
-  /** Cached today total so the widget toggle guard can read it synchronously. */
+  /** Cached state so the widget toggle, snooze guard, and stop guard can read it synchronously. */
   @Volatile private var cachedTodayTotal: Int = 0
+  private var lastNotifiedHardLock: Boolean = false
+
+  private fun isHardLockedNow(): Boolean {
+    val app = OpenPalApplication.from(this)
+    val todayKey = app.refreshCurrentDateKey()
+    return cachedTodayTotal >= AppSettings.HARD_LOCK_THRESHOLD ||
+      app.prefsManager.settings.value.isHardLockedOn(todayKey)
+  }
 
   private val screenOffReceiver =
     object : BroadcastReceiver() {
@@ -80,9 +88,12 @@ class OverlayService : Service() {
         initialX = prefs.settings.value.widgetPosX,
         initialY = prefs.settings.value.widgetPosY,
         onToggleBlock = { platform, enabled ->
-          // Hard lock: if today's total has reached the threshold, silently re-enable instead
-          val effectiveEnabled = if (!enabled && cachedTodayTotal >= HARD_LOCK_THRESHOLD) true else enabled
-          prefs.setBlocking(platform, effectiveEnabled)
+          // Hard lock: if today's total has reached the threshold or date is locked, refuse disable
+          if (!enabled && isHardLockedNow()) {
+            prefs.activateHardLockForToday()
+          } else {
+            prefs.setBlocking(platform, enabled)
+          }
         },
         onOpenDashboard = { openDashboardActivity() },
         onDismissForSession = {
@@ -97,10 +108,8 @@ class OverlayService : Service() {
         windowManager = windowManager,
         onLeaveRequested = { _ -> ScreenReaderService.requestBackFromShield() },
         onSnoozeRequested = { platform ->
-          // Hard lock: snooze is blocked when today's total has hit the threshold
-          if (cachedTodayTotal >= HARD_LOCK_THRESHOLD) {
-            // Snooze is not allowed — shield stays visible; do nothing
-          } else {
+          // Hard lock: snooze is permanently disabled for the day
+          if (!isHardLockedNow()) {
             prefs.snoozeBlocking(
               platform,
               System.currentTimeMillis() + BlockingCoordinator.SNOOZE_DURATION_MS,
@@ -121,7 +130,7 @@ class OverlayService : Service() {
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    if (intent?.action == ACTION_STOP) {
+    if (intent?.action == ACTION_STOP && !isHardLockedNow()) {
       stopSelf()
       return START_NOT_STICKY
     }
@@ -159,7 +168,22 @@ class OverlayService : Service() {
     totals: PlatformTotals,
     settings: AppSettings,
   ) {
+    val app = OpenPalApplication.from(this)
+    val todayKey = app.refreshCurrentDateKey()
     cachedTodayTotal = totals.totalCount // keep widget guard in sync
+
+    if (totals.totalCount >= AppSettings.HARD_LOCK_THRESHOLD && !settings.isHardLockedOn(todayKey)) {
+      app.prefsManager.activateHardLockForToday()
+    }
+
+    val isHardLocked =
+      totals.totalCount >= AppSettings.HARD_LOCK_THRESHOLD || settings.isHardLockedOn(todayKey)
+    if (isHardLocked != lastNotifiedHardLock) {
+      lastNotifiedHardLock = isHardLocked
+      val manager = getSystemService(NotificationManager::class.java)
+      manager?.notify(NOTIFICATION_ID, buildNotification(isHardLocked))
+    }
+
     val canDraw = PermissionHelper.hasOverlayPermission(this)
     val shouldShowWidget =
       canDraw &&
@@ -170,14 +194,18 @@ class OverlayService : Service() {
 
     if (shouldShowWidget) {
       floatingWidget?.attach()
-      floatingWidget?.render(runtime, totals, settings)
+      floatingWidget?.render(runtime, totals, settings, todayKey)
     } else {
       floatingWidget?.detach()
     }
 
     val blockedPlatform = runtime.blockedShieldPlatform
-    if (canDraw && blockedPlatform != null && settings.isBlockingEnabled(blockedPlatform)) {
-      blockOverlay?.show(blockedPlatform, settings.blockedAttemptsCount)
+    if (
+      canDraw &&
+        blockedPlatform != null &&
+        (isHardLocked || settings.isBlockingEnabledForDate(blockedPlatform, todayKey))
+    ) {
+      blockOverlay?.show(blockedPlatform, settings.blockedAttemptsCount, isHardLocked)
     } else {
       blockOverlay?.hide()
     }
@@ -188,6 +216,7 @@ class OverlayService : Service() {
     monitorJob =
       serviceScope.launch {
         while (isActive) {
+          OpenPalApplication.from(this@OverlayService).refreshCurrentDateKey()
           if (PermissionHelper.hasUsageStatsPermission(this@OverlayService)) {
             val detected = appMonitor.detectForegroundPlatform()
             if (detected != LiveSessionState.state.value.activePlatform) {
@@ -236,7 +265,7 @@ class OverlayService : Service() {
     }
   }
 
-  private fun buildNotification(): Notification {
+  private fun buildNotification(isHardLocked: Boolean = false): Notification {
     val openPendingIntent =
       PendingIntent.getActivity(
         this,
@@ -244,23 +273,33 @@ class OverlayService : Service() {
         Intent(this, MainActivity::class.java),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
       )
-    // Stop action — required by Google Unwanted Software Policy (simple removal)
-    val stopPendingIntent =
-      PendingIntent.getService(
-        this,
-        1,
-        Intent(this, OverlayService::class.java).apply { action = ACTION_STOP },
-        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-      )
-    return NotificationCompat.Builder(this, CHANNEL_ID)
-      .setSmallIcon(R.drawable.ic_openpal_shield)
-      .setContentTitle(getString(R.string.overlay_notification_title))
-      .setContentText(getString(R.string.overlay_notification_text))
-      .setContentIntent(openPendingIntent)
-      .addAction(0, getString(R.string.notification_action_stop), stopPendingIntent)
-      .setOngoing(true)
-      .setSilent(true)
-      .build()
+    val builder =
+      NotificationCompat.Builder(this, CHANNEL_ID)
+        .setSmallIcon(R.drawable.ic_openpal_shield)
+        .setContentTitle(
+          if (isHardLocked) "OPEN PAL – 300-Reel Hard Lock Active"
+          else getString(R.string.overlay_notification_title),
+        )
+        .setContentText(
+          if (isHardLocked) "Instagram Reels & YouTube Shorts are locked until midnight."
+          else getString(R.string.overlay_notification_text),
+        )
+        .setContentIntent(openPendingIntent)
+        .setOngoing(true)
+        .setSilent(true)
+
+    if (!isHardLocked) {
+      // Stop action — required by Google Unwanted Software Policy (simple removal when not locked)
+      val stopPendingIntent =
+        PendingIntent.getService(
+          this,
+          1,
+          Intent(this, OverlayService::class.java).apply { action = ACTION_STOP },
+          PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+      builder.addAction(0, getString(R.string.notification_action_stop), stopPendingIntent)
+    }
+    return builder.build()
   }
 
   companion object {
@@ -268,8 +307,6 @@ class OverlayService : Service() {
     private const val NOTIFICATION_ID = 4102
     private const val POLL_INTERVAL_MS = 1000L
     const val ACTION_STOP = "com.openpal.action.STOP_OVERLAY"
-    /** Must match OpenPalUiState.HARD_LOCK_THRESHOLD */
-    const val HARD_LOCK_THRESHOLD = 300
 
     fun ensureStarted(context: Context) {
       if (!PermissionHelper.hasOverlayPermission(context)) return

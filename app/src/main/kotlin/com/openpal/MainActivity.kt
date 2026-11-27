@@ -47,7 +47,9 @@ class MainActivity : ComponentActivity() {
     val app = OpenPalApplication.from(this)
     setContent {
       val viewModel: OpenPalViewModel =
-        viewModel(factory = OpenPalViewModel.Factory(app.viewRepository, app.prefsManager))
+        viewModel(
+          factory = OpenPalViewModel.Factory(app.viewRepository, app.prefsManager, app.currentDateKey),
+        )
       val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
       val context = LocalContext.current
@@ -55,6 +57,7 @@ class MainActivity : ComponentActivity() {
       DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
           if (event == Lifecycle.Event.ON_RESUME) {
+            app.refreshCurrentDateKey()
             viewModel.refreshPermissions(context)
           }
         }

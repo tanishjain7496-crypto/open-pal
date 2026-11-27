@@ -33,6 +33,7 @@ class ViewRepositoryTest {
     assertEquals(1, todayTotals.youtubeCount)
     assertEquals(2, todayTotals.totalCount)
     assertEquals(7_700L, todayTotals.totalDurationMs)
+    assertEquals(2, repo.getTodayTotalCount())
 
     val weekly = repo.observeWeeklyDailySeries().first()
     assertEquals(7, weekly.size)
@@ -41,6 +42,7 @@ class ViewRepositoryTest {
     repo.resetToday()
     val afterReset = repo.observeTodayTotals().first()
     assertEquals(0, afterReset.totalCount)
+    assertEquals(0, repo.getTodayTotalCount())
   }
 }
 
@@ -112,6 +114,9 @@ private class FakeViewDao : ViewDao {
     rows.map { it.sortedByDescending { e -> e.timestampMs }.take(limit) }
 
   override suspend fun getAllEntriesOnce(): List<ViewEntry> = rows.value
+
+  override suspend fun getTotalCountForDate(dateKey: String): Int =
+    rows.value.count { it.dateKey == dateKey }
 
   override suspend fun deleteByDate(dateKey: String) {
     rows.value = rows.value.filterNot { it.dateKey == dateKey }

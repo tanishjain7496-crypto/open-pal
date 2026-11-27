@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   FastForward,
   LayoutDashboard,
+  Lock,
   PlayCircle,
   Settings,
   Shield,
@@ -69,8 +70,18 @@ export default function PhoneSimulator() {
   const displayedTotal = displayedIg + displayedYt;
   const approxMin = Math.max(1, Math.round((displayedTotal * 18) / 60));
   const todayTotal = igCount + ytCount;
+  const isHardLocked = todayTotal >= 300;
+  const effectiveIgBlocked = isHardLocked || igBlocked;
+  const effectiveYtBlocked = isHardLocked || ytBlocked;
   const selectedBrainState = getBrainMood(displayedTotal);
   const todayBrainState = getBrainMood(todayTotal);
+
+  useEffect(() => {
+    if (isHardLocked) {
+      setIgBlocked(true);
+      setYtBlocked(true);
+    }
+  }, [isHardLocked]);
 
   const maxWeekly = Math.max(
     ...WEEKLY_DATA.map((d) => d.ig + d.yt),
@@ -88,7 +99,7 @@ export default function PhoneSimulator() {
     setActiveApp(platform);
     const label = platform === "IG" ? "Instagram Reel" : "YouTube Short";
 
-    if ((platform === "IG" && igBlocked) || (platform === "YT" && ytBlocked)) {
+    if ((platform === "IG" && effectiveIgBlocked) || (platform === "YT" && effectiveYtBlocked)) {
       triggerShield(platform === "IG" ? "Instagram" : "YouTube");
       return;
     }
@@ -240,6 +251,21 @@ export default function PhoneSimulator() {
                 </div>
               </div>
 
+              {/* Hard Lock Banner */}
+              {isHardLocked && (
+                <div className="p-3.5 rounded-2xl bg-[#FF6B35]/12 flex items-start gap-2.5">
+                  <Lock className="w-4 h-4 text-[#FF6B35] shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-xs font-bold text-[#FF6B35]">
+                      Daily Limit Reached — Hard Locked
+                    </p>
+                    <p className="text-[11px] text-[#82766A] leading-snug">
+                      300+ Reels &amp; Shorts today. Unblocking is disabled until midnight.
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {/* Instagram Reels Card */}
               <div className="p-4 rounded-2xl bg-white shadow-card space-y-2.5">
                 <div className="flex items-center justify-between">
@@ -256,20 +282,26 @@ export default function PhoneSimulator() {
                   </div>
                   <button
                     role="switch"
-                    aria-checked={igBlocked}
+                    aria-checked={effectiveIgBlocked}
                     aria-label="Block Instagram Reels"
+                    disabled={isHardLocked}
                     onClick={() => {
+                      if (isHardLocked) return;
                       const next = !igBlocked;
                       setIgBlocked(next);
                       setSimLog(`Instagram Reels blocking: ${next ? "ON" : "OFF"}`);
                     }}
                     className={`w-10 h-6 rounded-full p-0.5 transition-colors ${
-                      igBlocked ? "bg-[#FF8C00]" : "bg-[#17130F]/15"
+                      isHardLocked
+                        ? "bg-[#FF6B35]/80 cursor-not-allowed"
+                        : effectiveIgBlocked
+                          ? "bg-[#FF8C00]"
+                          : "bg-[#17130F]/15"
                     }`}
                   >
                     <div
                       className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${
-                        igBlocked ? "translate-x-4" : "translate-x-0"
+                        effectiveIgBlocked ? "translate-x-4" : "translate-x-0"
                       }`}
                     />
                   </button>
@@ -308,20 +340,26 @@ export default function PhoneSimulator() {
                   </div>
                   <button
                     role="switch"
-                    aria-checked={ytBlocked}
+                    aria-checked={effectiveYtBlocked}
                     aria-label="Block YouTube Shorts"
+                    disabled={isHardLocked}
                     onClick={() => {
+                      if (isHardLocked) return;
                       const next = !ytBlocked;
                       setYtBlocked(next);
                       setSimLog(`YouTube Shorts blocking: ${next ? "ON" : "OFF"}`);
                     }}
                     className={`w-10 h-6 rounded-full p-0.5 transition-colors ${
-                      ytBlocked ? "bg-[#FF6B35]" : "bg-[#17130F]/15"
+                      isHardLocked
+                        ? "bg-[#FF6B35]/80 cursor-not-allowed"
+                        : effectiveYtBlocked
+                          ? "bg-[#FF6B35]"
+                          : "bg-[#17130F]/15"
                     }`}
                   >
                     <div
                       className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${
-                        ytBlocked ? "translate-x-4" : "translate-x-0"
+                        effectiveYtBlocked ? "translate-x-4" : "translate-x-0"
                       }`}
                     />
                   </button>
@@ -550,13 +588,13 @@ export default function PhoneSimulator() {
                 <div className="flex items-center justify-between text-[11px] bg-[#FFFCF5] p-2 rounded-xl">
                   <span className="font-medium text-[#17130F]">Reels: {igCount}</span>
                   <span className="text-[#FF8C00] font-semibold">
-                    {igBlocked ? "Blocked" : "Counting"}
+                    {isHardLocked ? "Locked" : effectiveIgBlocked ? "Blocked" : "Counting"}
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-[11px] bg-[#FFFCF5] p-2 rounded-xl">
                   <span className="font-medium text-[#17130F]">Shorts: {ytCount}</span>
                   <span className="text-[#FF6B35] font-semibold">
-                    {ytBlocked ? "Blocked" : "Counting"}
+                    {isHardLocked ? "Locked" : effectiveYtBlocked ? "Blocked" : "Counting"}
                   </span>
                 </div>
               </div>
@@ -576,13 +614,16 @@ export default function PhoneSimulator() {
                 <Shield className="w-6 h-6" />
               </div>
               <h4 className="text-lg font-bold text-[#17130F]">
-                {shieldPlatform} {shieldPlatform === "Instagram" ? "Reels" : "Shorts"} Blocked
+                {shieldPlatform} {shieldPlatform === "Instagram" ? "Reels" : "Shorts"}{" "}
+                {isHardLocked ? "Hard-Locked" : "Blocked"}
               </h4>
               <p className="text-xs text-[#82766A] leading-relaxed">
-                OPEN PAL protected your focus. Tap below to head back or allow briefly.
+                {isHardLocked
+                  ? "300-reel daily limit reached. Unblocking is disabled until midnight."
+                  : "OPEN PAL protected your focus. Tap below to head back or allow briefly."}
               </p>
               <p className="text-[11px] font-semibold text-[#FF6B35]">
-                Protected you {blockedCount} times
+                {isHardLocked ? `Hard Lock Active • Protected ${blockedCount} times` : `Protected you ${blockedCount} times`}
               </p>
               <button
                 onClick={() => {
@@ -593,15 +634,17 @@ export default function PhoneSimulator() {
               >
                 Leave {shieldPlatform === "Instagram" ? "Reels" : "Shorts"}
               </button>
-              <button
-                onClick={() => {
-                  setShieldPlatform(null);
-                  setSimLog(`Snoozed ${shieldPlatform} shield for 5 minutes`);
-                }}
-                className="w-full py-2.5 rounded-xl bg-[#FFFCF5] text-[#17130F] text-xs font-medium border border-[#17130F]/10"
-              >
-                Allow for 5 minutes
-              </button>
+              {!isHardLocked && (
+                <button
+                  onClick={() => {
+                    setShieldPlatform(null);
+                    setSimLog(`Snoozed ${shieldPlatform} shield for 5 minutes`);
+                  }}
+                  className="w-full py-2.5 rounded-xl bg-[#FFFCF5] text-[#17130F] text-xs font-medium border border-[#17130F]/10"
+                >
+                  Allow for 5 minutes
+                </button>
+              )}
             </div>
           </motion.div>
         )}
@@ -689,12 +732,14 @@ export default function PhoneSimulator() {
           <p className="text-[10px] font-semibold uppercase tracking-wider text-[#82766A]">
             Test Brain Pal Mood Thresholds
           </p>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             <button
               onClick={() => {
                 setRange("Today");
                 setIgCount(14);
                 setYtCount(6);
+                setIgBlocked(false);
+                setYtBlocked(false);
                 setSimLog("Mood: Happy (< 100 clips)");
               }}
               className="py-2 px-2 rounded-xl bg-[#FFD700]/20 hover:bg-[#FFD700]/30 text-[#17130F] text-[11px] font-semibold text-center transition-colors"
@@ -706,6 +751,8 @@ export default function PhoneSimulator() {
                 setRange("Today");
                 setIgCount(95);
                 setYtCount(45);
+                setIgBlocked(false);
+                setYtBlocked(false);
                 setSimLog("Mood: A Bit Tired (140 clips)");
               }}
               className="py-2 px-2 rounded-xl bg-[#FFAE00]/20 hover:bg-[#FFAE00]/30 text-[#17130F] text-[11px] font-semibold text-center transition-colors"
@@ -717,11 +764,24 @@ export default function PhoneSimulator() {
                 setRange("Today");
                 setIgCount(155);
                 setYtCount(75);
+                setIgBlocked(false);
+                setYtBlocked(false);
                 setSimLog("Mood: Exhausted (230 clips)");
               }}
               className="py-2 px-2 rounded-xl bg-[#FF6B35]/20 hover:bg-[#FF6B35]/30 text-[#17130F] text-[11px] font-semibold text-center transition-colors"
             >
               Exhausted (230)
+            </button>
+            <button
+              onClick={() => {
+                setRange("Today");
+                setIgCount(205);
+                setYtCount(95);
+                setSimLog("Hard Lock Triggered (300 clips) — Blocking locked ON");
+              }}
+              className="py-2 px-2 rounded-xl bg-[#FF6B35] hover:bg-[#FF6B35]/90 text-white text-[11px] font-semibold text-center transition-colors"
+            >
+              Hard Lock (300)
             </button>
           </div>
         </div>

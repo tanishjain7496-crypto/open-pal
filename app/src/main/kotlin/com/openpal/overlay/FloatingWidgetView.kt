@@ -109,6 +109,7 @@ class FloatingWidgetView(
   fun render(runtime: LiveRuntimeState, totals: PlatformTotals, settings: AppSettings) {
     val active = runtime.activePlatform
     val mood = BrainMood.fromCount(totals.totalCount)
+    val hardLocked = totals.totalCount >= HARD_LOCK_THRESHOLD
     moodEmojiView.text =
       when (mood) {
         BrainMood.HAPPY -> "😄"
@@ -134,6 +135,7 @@ class FloatingWidgetView(
 
     liveStatusView.text =
       when {
+        hardLocked -> "🔒 Hard Locked until midnight (${totals.totalCount}/$HARD_LOCK_THRESHOLD reels)"
         !runtime.isAccessibilityConnected -> "Enable Accessibility Service to count"
         runtime.isOnShortFormContent -> "Counting ${active?.contentNounSingular ?: "video"} (${settings.viewThresholdSeconds}s rule)..."
         active != null -> "Watching ${active.displayName} • Ready"
@@ -150,8 +152,11 @@ class FloatingWidgetView(
       else "~${approxMinutes}m watched today"
 
     suppressSwitchCallbacks = true
-    blockIgSwitch.isChecked = settings.blockInstagramReels
-    blockYtSwitch.isChecked = settings.blockYouTubeShorts
+    // When hard-locked: force switches ON and disable them so user cannot toggle off
+    blockIgSwitch.isChecked = if (hardLocked) true else settings.blockInstagramReels
+    blockYtSwitch.isChecked = if (hardLocked) true else settings.blockYouTubeShorts
+    blockIgSwitch.isEnabled = !hardLocked
+    blockYtSwitch.isEnabled = !hardLocked
     suppressSwitchCallbacks = false
   }
 
@@ -208,5 +213,10 @@ class FloatingWidgetView(
         else -> false
       }
     }
+  }
+
+  companion object {
+    /** Must match OpenPalUiState.HARD_LOCK_THRESHOLD */
+    const val HARD_LOCK_THRESHOLD = 300
   }
 }

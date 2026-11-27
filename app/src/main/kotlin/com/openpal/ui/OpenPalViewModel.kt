@@ -47,6 +47,18 @@ data class OpenPalUiState(
         TimeRange.MONTH -> stats.month
         TimeRange.ALL_TIME -> stats.allTime
       }
+
+  /**
+   * Hard lock fires once today's combined Reels + Shorts count reaches HARD_LOCK_THRESHOLD.
+   * While active: blocking cannot be disabled on any surface. Resets at midnight automatically
+   * because [stats.today] is scoped to the current calendar date.
+   */
+  val isHardLocked: Boolean
+    get() = stats.today.totalCount >= HARD_LOCK_THRESHOLD
+
+  companion object {
+    const val HARD_LOCK_THRESHOLD = 300
+  }
 }
 
 class OpenPalViewModel(
@@ -102,13 +114,17 @@ class OpenPalViewModel(
   }
 
   fun setBlocking(platform: Platform, enabled: Boolean) {
-    prefsManager.setBlocking(platform, enabled)
-    if (enabled) {
-      prefsManager.snoozeBlocking(platform, 0L)
+    // Hard lock: if today's total count has hit the threshold, blocking can never be disabled.
+    val effectiveEnabled = if (uiState.value.isHardLocked) true else enabled
+    prefsManager.setBlocking(platform, effectiveEnabled)
+    if (effectiveEnabled) {
+      prefsManager.snoozeBlocking(platform, 0L) // clear any snooze so block is instant
     }
   }
 
   fun clearSnooze(platform: Platform) {
+    // No-op when hard-locked — snooze must not bypass the lock
+    if (uiState.value.isHardLocked) return
     prefsManager.snoozeBlocking(platform, 0L)
   }
 

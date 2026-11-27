@@ -49,6 +49,8 @@ class OverlayService : Service() {
   private var floatingWidget: FloatingWidgetView? = null
   private var blockOverlay: BlockOverlayView? = null
   private var monitorJob: Job? = null
+  /** Cached today total so the widget toggle guard can read it synchronously. */
+  @Volatile private var cachedTodayTotal: Int = 0
 
   private val screenOffReceiver =
     object : BroadcastReceiver() {
@@ -77,7 +79,11 @@ class OverlayService : Service() {
         windowManager = windowManager,
         initialX = prefs.settings.value.widgetPosX,
         initialY = prefs.settings.value.widgetPosY,
-        onToggleBlock = { platform, enabled -> prefs.setBlocking(platform, enabled) },
+        onToggleBlock = { platform, enabled ->
+          // Hard lock: if today's total has reached the threshold, silently re-enable instead
+          val effectiveEnabled = if (!enabled && cachedTodayTotal >= HARD_LOCK_THRESHOLD) true else enabled
+          prefs.setBlocking(platform, effectiveEnabled)
+        },
         onOpenDashboard = { openDashboardActivity() },
         onDismissForSession = {
           LiveSessionState.dismissWidgetUntilNextOpen(LiveSessionState.state.value.activePlatform)
@@ -91,12 +97,17 @@ class OverlayService : Service() {
         windowManager = windowManager,
         onLeaveRequested = { _ -> ScreenReaderService.requestBackFromShield() },
         onSnoozeRequested = { platform ->
-          prefs.snoozeBlocking(
-            platform,
-            System.currentTimeMillis() + BlockingCoordinator.SNOOZE_DURATION_MS,
-          )
-          LiveSessionState.setBlockedShieldPlatform(null)
-          ScreenReaderService.notifySnoozed()
+          // Hard lock: snooze is blocked when today's total has hit the threshold
+          if (cachedTodayTotal >= HARD_LOCK_THRESHOLD) {
+            // Snooze is not allowed — shield stays visible; do nothing
+          } else {
+            prefs.snoozeBlocking(
+              platform,
+              System.currentTimeMillis() + BlockingCoordinator.SNOOZE_DURATION_MS,
+            )
+            LiveSessionState.setBlockedShieldPlatform(null)
+            ScreenReaderService.notifySnoozed()
+          }
         },
         onOpenAppRequested = {
           LiveSessionState.setBlockedShieldPlatform(null)
@@ -148,6 +159,7 @@ class OverlayService : Service() {
     totals: PlatformTotals,
     settings: AppSettings,
   ) {
+    cachedTodayTotal = totals.totalCount // keep widget guard in sync
     val canDraw = PermissionHelper.hasOverlayPermission(this)
     val shouldShowWidget =
       canDraw &&
@@ -256,6 +268,8 @@ class OverlayService : Service() {
     private const val NOTIFICATION_ID = 4102
     private const val POLL_INTERVAL_MS = 1000L
     const val ACTION_STOP = "com.openpal.action.STOP_OVERLAY"
+    /** Must match OpenPalUiState.HARD_LOCK_THRESHOLD */
+    const val HARD_LOCK_THRESHOLD = 300
 
     fun ensureStarted(context: Context) {
       if (!PermissionHelper.hasOverlayPermission(context)) return

@@ -23,6 +23,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -193,6 +195,43 @@ fun DashboardScreen(
 
     // Platform Control Cards
     val nowMs = System.currentTimeMillis()
+
+    // ── Hard Lock Banner ─────────────────────────────────────────────────────
+    if (state.isHardLocked) {
+      Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = SunsetOrange.copy(alpha = 0.14f),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Row(
+          modifier = Modifier.padding(14.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Lock,
+            contentDescription = null,
+            tint = SunsetOrange,
+            modifier = Modifier.size(26.dp),
+          )
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "🔒 Daily Limit Reached — Hard Locked",
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.Bold,
+              color = SunsetOrange,
+            )
+            Text(
+              text = "You've watched ${state.stats.today.totalCount} Reels & Shorts today (limit: ${OpenPalUiState.HARD_LOCK_THRESHOLD}). Blocking is permanently ON until midnight. Take a break — your Brain Pal needs it! 🧠",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
+    }
+    // ─────────────────────────────────────────────────────────────────────────
+
     PlatformCard(
       platform = Platform.INSTAGRAM,
       accentColor = MarigoldOrange,
@@ -201,6 +240,7 @@ fun DashboardScreen(
       dailyLimit = state.settings.dailyLimitPerPlatform,
       blockingEnabled = state.settings.blockInstagramReels,
       isSnoozed = state.settings.isSnoozed(Platform.INSTAGRAM, nowMs),
+      isHardLocked = state.isHardLocked,
       onToggleBlock = { enabled -> onToggleBlock(Platform.INSTAGRAM, enabled) },
       onClearSnooze = { onClearSnooze(Platform.INSTAGRAM) },
     )
@@ -213,6 +253,7 @@ fun DashboardScreen(
       dailyLimit = state.settings.dailyLimitPerPlatform,
       blockingEnabled = state.settings.blockYouTubeShorts,
       isSnoozed = state.settings.isSnoozed(Platform.YOUTUBE, nowMs),
+      isHardLocked = state.isHardLocked,
       onToggleBlock = { enabled -> onToggleBlock(Platform.YOUTUBE, enabled) },
       onClearSnooze = { onClearSnooze(Platform.YOUTUBE) },
     )
@@ -337,6 +378,7 @@ private fun PlatformCard(
   dailyLimit: Int,
   blockingEnabled: Boolean,
   isSnoozed: Boolean,
+  isHardLocked: Boolean,
   onToggleBlock: (Boolean) -> Unit,
   onClearSnooze: () -> Unit,
 ) {
@@ -381,26 +423,33 @@ private fun PlatformCard(
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
           Icon(
-            imageVector = if (blockingEnabled) Icons.Rounded.Block else Icons.Rounded.Shield,
-            contentDescription = null,
+            imageVector = if (isHardLocked) Icons.Rounded.Lock
+                          else if (blockingEnabled) Icons.Rounded.Block
+                          else Icons.Rounded.Shield,
+            contentDescription = if (isHardLocked) "Hard locked" else null,
             tint =
-              if (blockingEnabled) accentColor
+              if (isHardLocked) SunsetOrange
+              else if (blockingEnabled) accentColor
               else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(16.dp),
           )
           Spacer(Modifier.width(6.dp))
           Text(
-            text = "Block",
+            text = if (isHardLocked) "Locked" else "Block",
             style = MaterialTheme.typography.labelMedium,
+            color = if (isHardLocked) SunsetOrange else MaterialTheme.colorScheme.onSurface,
           )
           Spacer(Modifier.width(6.dp))
           Switch(
-            checked = blockingEnabled,
-            onCheckedChange = onToggleBlock,
+            checked = if (isHardLocked) true else blockingEnabled,
+            onCheckedChange = if (isHardLocked) null else onToggleBlock,
+            enabled = !isHardLocked,
             colors =
               SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
-                checkedTrackColor = accentColor,
+                checkedTrackColor = if (isHardLocked) SunsetOrange else accentColor,
+                disabledCheckedThumbColor = Color.White,
+                disabledCheckedTrackColor = SunsetOrange.copy(alpha = 0.8f),
               ),
           )
         }

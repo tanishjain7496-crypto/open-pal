@@ -458,8 +458,14 @@ fun SettingsScreen(
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.SemiBold,
         )
+        val appVersion = remember(context) {
+          runCatching {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+          }.getOrNull() ?: "1.4.0"
+        }
         Text(
-          text = "OPEN PAL v1.0.0",
+          text = "OPEN PAL v$appVersion",
           style = MaterialTheme.typography.bodyMedium,
           fontWeight = FontWeight.Medium,
         )

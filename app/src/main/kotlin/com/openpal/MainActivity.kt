@@ -104,7 +104,7 @@ private fun OpenPalRoot(viewModel: OpenPalViewModel) {
     topBar = {
       CenterAlignedTopAppBar(
         colors =
-          TopAppBarDefaults.centerAlignedTopAppBarColors(
+          TopAppBarDefaults.topAppBarColors(
             containerColor = MaterialTheme.colorScheme.background,
             titleContentColor = MaterialTheme.colorScheme.onBackground,
           ),

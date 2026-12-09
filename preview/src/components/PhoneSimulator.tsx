@@ -39,9 +39,7 @@ export default function PhoneSimulator() {
   const [dailyLimit, setDailyLimit] = useState(30);
   const [blockMode, setBlockMode] = useState<BlockMode>("OVERLAY_SHIELD");
 
-  const [activeApp, setActiveApp] = useState<"IG" | "YT">("IG");
   const [widgetExpanded, setWidgetExpanded] = useState(false);
-  const [timerProgress, setTimerProgress] = useState<number | null>(null);
   const [shieldPlatform, setShieldPlatform] = useState<"Instagram" | "YouTube" | null>(null);
   const [simLog, setSimLog] = useState("ForegroundApp: com.instagram.android");
 
@@ -96,7 +94,6 @@ export default function PhoneSimulator() {
 
   const simulateWatch = (platform: "IG" | "YT", durationSec: number) => {
     clearScheduled();
-    setActiveApp(platform);
     const label = platform === "IG" ? "Instagram Reel" : "YouTube Short";
 
     if ((platform === "IG" && effectiveIgBlocked) || (platform === "YT" && effectiveYtBlocked)) {
@@ -104,25 +101,19 @@ export default function PhoneSimulator() {
       return;
     }
 
-    setSimLog(`${label} active — running ${thresholdSec}s watch rule...`);
-    setTimerProgress(15);
+    setSimLog(`${label} active — silent ${thresholdSec}s watch rule running...`);
 
-    const step1 = window.setTimeout(() => setTimerProgress(60), 280);
-    const step2 = window.setTimeout(() => {
+    const step = window.setTimeout(() => {
       if (durationSec >= thresholdSec) {
-        setTimerProgress(100);
         if (platform === "IG") setIgCount((c) => c + 1);
         else setYtCount((c) => c + 1);
         setSimLog(`Watched ${durationSec.toFixed(1)}s (>= ${thresholdSec}s) -> Counted +1 ${label}`);
       } else {
-        setTimerProgress(32);
-        setSimLog(`Scrolled at ${durationSec.toFixed(1)}s (< ${thresholdSec}s) -> Timer reset, ignored`);
+        setSimLog(`Scrolled at ${durationSec.toFixed(1)}s (< ${thresholdSec}s) -> Ignored silently`);
       }
-      const clearBar = window.setTimeout(() => setTimerProgress(null), 450);
-      timersRef.current.push(clearBar);
-    }, 750);
+    }, 650);
 
-    timersRef.current.push(step1, step2);
+    timersRef.current.push(step);
   };
 
   const triggerShield = (platform: "Instagram" | "YouTube") => {
@@ -553,21 +544,9 @@ export default function PhoneSimulator() {
             className="absolute z-30 cursor-grab active:cursor-grabbing select-none"
           >
             {!widgetExpanded ? (
-              <div className="bg-[#FFFCF5]/95 backdrop-blur-md border border-[#17130F]/10 rounded-full px-3 py-1.5 shadow-card flex flex-col gap-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-[#FF8C00]" />
-                  <BrainPalMascot mood={todayBrainState.mood} size={22} />
-                  <span className="text-xs font-bold text-[#17130F]">{todayTotal}</span>
-                  <span className="text-[10px] font-bold text-[#FF6B35]">{activeApp}</span>
-                </div>
-                {timerProgress !== null && (
-                  <div className="h-1 w-full rounded-full bg-[#82766A]/20 overflow-hidden">
-                    <div
-                      className="h-full bg-[#FF8C00] transition-all duration-300"
-                      style={{ width: `${timerProgress}%` }}
-                    />
-                  </div>
-                )}
+              <div className="min-w-[74px] h-10 bg-[#FFFCF5]/95 backdrop-blur-md border border-[#17130F]/10 rounded-full px-3.5 shadow-card flex items-center justify-center gap-1.5">
+                <BrainPalMascot mood={todayBrainState.mood} size={22} />
+                <span className="text-xs font-bold tabular-nums text-[#17130F]">{todayTotal}</span>
               </div>
             ) : (
               <div className="w-56 bg-white/95 backdrop-blur-md border border-[#17130F]/10 rounded-2xl p-3.5 shadow-soft space-y-2.5">

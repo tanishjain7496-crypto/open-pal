@@ -3,6 +3,7 @@ package com.openpal.service
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import com.openpal.OpenPalApplication
 import com.openpal.blocking.BlockDecision
@@ -42,6 +43,7 @@ class ScreenReaderService : AccessibilityService() {
   private var tickJob: Job? = null
   private var lastShieldPlatform: Platform? = null
   private var suppressBlockingUntilMs: Long = 0L
+  private var lastContentScanElapsedMs: Long = 0L
 
   override fun onServiceConnected() {
     super.onServiceConnected()
@@ -73,6 +75,7 @@ class ScreenReaderService : AccessibilityService() {
     val app = OpenPalApplication.from(this)
     val todayKey = app.refreshCurrentDateKey()
     val settings = app.prefsManager.settings.value
+    val platformChanged = LiveSessionState.state.value.activePlatform != platform
 
     if (::appMonitor.isInitialized) {
       appMonitor.onExternalPackageObserved(pkg)
@@ -80,13 +83,25 @@ class ScreenReaderService : AccessibilityService() {
     LiveSessionState.setActivePlatform(platform)
 
     if (
-      PermissionHelper.hasOverlayPermission(this) &&
+      !LiveSessionState.state.value.isOverlayRunning &&
+        PermissionHelper.hasOverlayPermission(this) &&
         (settings.floatingWidgetEnabled || settings.isBlockingEnabledForDate(platform, todayKey))
     ) {
       OverlayService.ensureStarted(this)
     }
 
     ensureTickLoopRunning()
+
+    val eventType = event?.eventType
+    val nowElapsed = SystemClock.elapsedRealtime()
+    val isHighPriority =
+      platformChanged ||
+        eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+        eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED
+    if (!isHighPriority && nowElapsed - lastContentScanElapsedMs < CONTENT_SCAN_THROTTLE_MS) {
+      return
+    }
+    lastContentScanElapsedMs = nowElapsed
 
     val detection = detectCurrentWindow(platform)
     handleDetection(platform, detection)
@@ -108,7 +123,7 @@ class ScreenReaderService : AccessibilityService() {
   }
 
   override fun onInterrupt() {
-    LiveSessionState.setWatchState(isOnShortForm = false, progress = 0f)
+    // Nothing to update on overlay while interrupted
   }
 
   override fun onDestroy() {
@@ -151,12 +166,11 @@ class ScreenReaderService : AccessibilityService() {
           lastShieldPlatform = decision.platform
           app.prefsManager.incrementBlockedAttempts()
         }
-        if (PermissionHelper.hasOverlayPermission(this)) {
+        if (PermissionHelper.hasOverlayPermission(this) && !LiveSessionState.state.value.isOverlayRunning) {
           OverlayService.ensureStarted(this)
         }
         LiveSessionState.setBlockedShieldPlatform(decision.platform)
         persistEvents(viewTimer.onLeftTargetApp())
-        LiveSessionState.setWatchState(isOnShortForm = false, progress = 0f)
         return
       }
       is BlockDecision.PerformBackAction -> {
@@ -164,7 +178,6 @@ class ScreenReaderService : AccessibilityService() {
         LiveSessionState.setBlockedShieldPlatform(null)
         if (decision.countNewBlock) app.prefsManager.incrementBlockedAttempts()
         persistEvents(viewTimer.onLeftTargetApp())
-        LiveSessionState.setWatchState(isOnShortForm = false, progress = 0f)
         performGlobalAction(GLOBAL_ACTION_BACK)
         return
       }
@@ -173,7 +186,6 @@ class ScreenReaderService : AccessibilityService() {
         LiveSessionState.setBlockedShieldPlatform(null)
         if (decision.countNewBlock) app.prefsManager.incrementBlockedAttempts()
         persistEvents(viewTimer.onLeftTargetApp())
-        LiveSessionState.setWatchState(isOnShortForm = false, progress = 0f)
         performSwipeUpGesture()
         return
       }
@@ -184,10 +196,8 @@ class ScreenReaderService : AccessibilityService() {
     }
 
     if (updateTimer) {
-      val events = viewTimer.onScreenUpdate(platform, detection)
-      persistEvents(events)
-      val snap = viewTimer.snapshot()
-      LiveSessionState.setWatchState(isOnShortForm = snap.isTracking, progress = snap.progress)
+      // Run the 3-second watch rule silently; UI refreshes only when a view event is committed.
+      persistEvents(viewTimer.onScreenUpdate(platform, detection))
     }
   }
 
@@ -230,10 +240,7 @@ class ScreenReaderService : AccessibilityService() {
             reEvaluateActiveWindowBlocking()
           }
 
-          val events = viewTimer.tick()
-          persistEvents(events)
-          val snap = viewTimer.snapshot()
-          LiveSessionState.setWatchState(isOnShortForm = snap.isTracking, progress = snap.progress)
+          persistEvents(viewTimer.tick())
         }
       }
   }
@@ -244,7 +251,6 @@ class ScreenReaderService : AccessibilityService() {
     if (::viewTimer.isInitialized) {
       persistEvents(viewTimer.onLeftTargetApp())
     }
-    LiveSessionState.setWatchState(isOnShortForm = false, progress = 0f)
     LiveSessionState.setBlockedShieldPlatform(null)
     LiveSessionState.setActivePlatform(null)
   }
@@ -287,6 +293,7 @@ class ScreenReaderService : AccessibilityService() {
 
   companion object {
     private const val TIMER_TICK_MS = 250L
+    private const val CONTENT_SCAN_THROTTLE_MS = 200L
     private const val LEAVE_SUPPRESSION_MS = 1600L
 
     @Volatile private var activeInstance: ScreenReaderService? = null

@@ -14,8 +14,6 @@ data class LiveRuntimeState(
   val activePlatform: Platform? = null,
   val isAccessibilityConnected: Boolean = false,
   val isOverlayRunning: Boolean = false,
-  val isOnShortFormContent: Boolean = false,
-  val activeWatchProgress: Float = 0f,
   val blockedShieldPlatform: Platform? = null,
   val widgetTemporarilyDismissedForApp: Platform? = null,
   val lastStatusMessage: String = "Waiting for Instagram or YouTube",
@@ -26,6 +24,7 @@ object LiveSessionState {
   val state: StateFlow<LiveRuntimeState> = _state.asStateFlow()
 
   fun setAccessibilityConnected(connected: Boolean) {
+    if (_state.value.isAccessibilityConnected == connected) return
     _state.update {
       it.copy(
         isAccessibilityConnected = connected,
@@ -36,22 +35,21 @@ object LiveSessionState {
   }
 
   fun setOverlayRunning(running: Boolean) {
+    if (_state.value.isOverlayRunning == running) return
     _state.update { it.copy(isOverlayRunning = running) }
   }
 
   fun setActivePlatform(platform: Platform?) {
-    _state.update { current ->
-      val changed = current.activePlatform != platform
-      current.copy(
+    val current = _state.value
+    if (current.activePlatform == platform) return
+    _state.update { prev ->
+      val changed = prev.activePlatform != platform
+      prev.copy(
         activePlatform = platform,
-        isOnShortFormContent = if (platform == null) false else current.isOnShortFormContent,
-        activeWatchProgress = if (platform == null) 0f else current.activeWatchProgress,
-        blockedShieldPlatform = if (platform == null) null else current.blockedShieldPlatform,
-        // Reset temporary swipe-away dismissal when the user leaves the app
+        blockedShieldPlatform = if (platform == null) null else prev.blockedShieldPlatform,
+        // Reset temporary swipe-away dismissal when the user leaves or switches target apps
         widgetTemporarilyDismissedForApp =
-          if (platform == null) null
-          else if (changed) null
-          else current.widgetTemporarilyDismissedForApp,
+          if (platform == null || changed) null else prev.widgetTemporarilyDismissedForApp,
         lastStatusMessage =
           when (platform) {
             Platform.INSTAGRAM -> "Monitoring Instagram"
@@ -62,16 +60,8 @@ object LiveSessionState {
     }
   }
 
-  fun setWatchState(isOnShortForm: Boolean, progress: Float) {
-    _state.update {
-      it.copy(
-        isOnShortFormContent = isOnShortForm,
-        activeWatchProgress = progress.coerceIn(0f, 1f),
-      )
-    }
-  }
-
   fun setBlockedShieldPlatform(platform: Platform?) {
+    if (_state.value.blockedShieldPlatform == platform) return
     _state.update { it.copy(blockedShieldPlatform = platform) }
   }
 

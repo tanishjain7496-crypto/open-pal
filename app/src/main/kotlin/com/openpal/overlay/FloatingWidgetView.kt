@@ -10,7 +10,6 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.Switch
 import android.widget.TextView
 import com.openpal.R
@@ -22,15 +21,16 @@ import com.openpal.state.LiveRuntimeState
 import kotlin.math.abs
 
 /**
- * Draggable floating widget overlay shown whenever Instagram or YouTube is in the foreground.
- * Tapping toggles between a compact live counter pill and an expanded quick-controls card.
+ * Draggable floating pill overlay shown whenever Instagram or YouTube is in the foreground.
+ * Collapsed state renders only the Brain Pal mood emoji and watched total to eliminate size jumps
+ * and layout glitches during silent background counting. Tapping opens quick controls.
  */
 @SuppressLint("UseSwitchCompatOrMaterialCode")
 class FloatingWidgetView(
   private val context: Context,
   private val windowManager: WindowManager,
-  private val initialX: Int,
-  private val initialY: Int,
+  initialX: Int,
+  initialY: Int,
   private val onToggleBlock: (Platform, Boolean) -> Unit,
   private val onOpenDashboard: () -> Unit,
   private val onDismissForSession: () -> Unit,
@@ -41,11 +41,8 @@ class FloatingWidgetView(
 
   private val collapsedContainer: LinearLayout = rootView.findViewById(R.id.collapsed_container)
   private val expandedContainer: LinearLayout = rootView.findViewById(R.id.expanded_container)
-  private val statusDot: View = rootView.findViewById(R.id.status_dot)
   private val moodEmojiView: TextView = rootView.findViewById(R.id.tv_mood_emoji)
   private val totalCountView: TextView = rootView.findViewById(R.id.tv_total_count)
-  private val platformTagView: TextView = rootView.findViewById(R.id.tv_platform_tag)
-  private val timerProgressBar: ProgressBar = rootView.findViewById(R.id.progress_timer)
 
   private val liveStatusView: TextView = rootView.findViewById(R.id.tv_live_status)
   private val igCountView: TextView = rootView.findViewById(R.id.tv_ig_count)
@@ -75,6 +72,35 @@ class FloatingWidgetView(
   private var isExpanded = false
   private var suppressSwitchCallbacks = false
 
+  private var renderedCollapsedKey: CollapsedKey? = null
+  private var renderedExpandedKey: ExpandedKey? = null
+  private var latestInputs: RenderInputs? = null
+
+  private data class CollapsedKey(
+    val totalCount: Int,
+    val mood: BrainMood,
+  )
+
+  private data class ExpandedKey(
+    val igCount: Int,
+    val ytCount: Int,
+    val totalCount: Int,
+    val totalDurationMs: Long,
+    val thresholdSeconds: Int,
+    val igBlocked: Boolean,
+    val ytBlocked: Boolean,
+    val hardLocked: Boolean,
+    val accessibilityConnected: Boolean,
+    val activePlatform: Platform?,
+  )
+
+  private data class RenderInputs(
+    val runtime: LiveRuntimeState,
+    val totals: PlatformTotals,
+    val settings: AppSettings,
+    val todayDateKey: String,
+  )
+
   init {
     setupTouchDragAndTap()
     collapseButton.setOnClickListener { setExpanded(false) }
@@ -103,7 +129,11 @@ class FloatingWidgetView(
     if (!isAttached) return
     runCatching { windowManager.removeViewImmediate(rootView) }
     isAttached = false
-    setExpanded(false)
+    isExpanded = false
+    collapsedContainer.visibility = View.VISIBLE
+    expandedContainer.visibility = View.GONE
+    renderedCollapsedKey = null
+    renderedExpandedKey = null
   }
 
   fun render(
@@ -112,41 +142,56 @@ class FloatingWidgetView(
     settings: AppSettings,
     todayDateKey: String = AppSettings.currentLocalDateKey(),
   ) {
-    val active = runtime.activePlatform
+    val inputs = RenderInputs(runtime, totals, settings, todayDateKey)
+    latestInputs = inputs
+
     val mood = BrainMood.fromCount(totals.totalCount)
+    val collapsedKey = CollapsedKey(totalCount = totals.totalCount, mood = mood)
+    if (renderedCollapsedKey != collapsedKey) {
+      renderedCollapsedKey = collapsedKey
+      moodEmojiView.text =
+        when (mood) {
+          BrainMood.HAPPY -> "😄"
+          BrainMood.TIRED -> "😓"
+          BrainMood.EXHAUSTED -> "😵"
+        }
+      totalCountView.text = totals.totalCount.toString()
+    }
+
+    if (isExpanded) {
+      renderExpandedPanel(inputs)
+    }
+  }
+
+  private fun renderExpandedPanel(inputs: RenderInputs) {
+    val (runtime, totals, settings, todayDateKey) = inputs
+    val active = runtime.activePlatform
     val hardLocked =
       totals.totalCount >= AppSettings.HARD_LOCK_THRESHOLD || settings.isHardLockedOn(todayDateKey)
-    moodEmojiView.text =
-      when (mood) {
-        BrainMood.HAPPY -> "😄"
-        BrainMood.TIRED -> "😓"
-        BrainMood.EXHAUSTED -> "😵"
-      }
-    totalCountView.text = totals.totalCount.toString()
-    platformTagView.text =
-      when {
-        hardLocked && active != null -> "${if (active == Platform.INSTAGRAM) "IG" else "YT"}🔒"
-        active == Platform.INSTAGRAM -> "IG"
-        active == Platform.YOUTUBE -> "YT"
-        else -> "PAL"
-      }
 
-    if (runtime.isOnShortFormContent) {
-      timerProgressBar.visibility = View.VISIBLE
-      timerProgressBar.progress = (runtime.activeWatchProgress * 100f).toInt().coerceIn(0, 100)
-      statusDot.alpha = 1f
-    } else {
-      timerProgressBar.visibility = View.GONE
-      statusDot.alpha = if (runtime.isAccessibilityConnected) 0.7f else 0.35f
-    }
+    val key =
+      ExpandedKey(
+        igCount = totals.instagramCount,
+        ytCount = totals.youtubeCount,
+        totalCount = totals.totalCount,
+        totalDurationMs = totals.totalDurationMs,
+        thresholdSeconds = settings.viewThresholdSeconds,
+        igBlocked = if (hardLocked) true else settings.blockInstagramReels,
+        ytBlocked = if (hardLocked) true else settings.blockYouTubeShorts,
+        hardLocked = hardLocked,
+        accessibilityConnected = runtime.isAccessibilityConnected,
+        activePlatform = active,
+      )
+    if (renderedExpandedKey == key) return
+    renderedExpandedKey = key
 
     liveStatusView.text =
       when {
         hardLocked ->
           "🔒 Hard Locked until midnight (${totals.totalCount}/${AppSettings.HARD_LOCK_THRESHOLD})"
         !runtime.isAccessibilityConnected -> "Enable Accessibility Service to count"
-        runtime.isOnShortFormContent -> "Counting ${active?.contentNounSingular ?: "video"} (${settings.viewThresholdSeconds}s rule)..."
-        active != null -> "Watching ${active.displayName} • Ready"
+        active != null ->
+          "Watching ${active.displayName} • Silent ${settings.viewThresholdSeconds}s rule"
         else -> "Today's watched count"
       }
 
@@ -160,9 +205,8 @@ class FloatingWidgetView(
       else "~${approxMinutes}m watched today"
 
     suppressSwitchCallbacks = true
-    // When hard-locked: force switches ON and disable them so user cannot toggle off
-    blockIgSwitch.isChecked = if (hardLocked) true else settings.blockInstagramReels
-    blockYtSwitch.isChecked = if (hardLocked) true else settings.blockYouTubeShorts
+    blockIgSwitch.isChecked = key.igBlocked
+    blockYtSwitch.isChecked = key.ytBlocked
     blockIgSwitch.isEnabled = !hardLocked
     blockYtSwitch.isEnabled = !hardLocked
     blockIgSwitch.text = if (hardLocked) "Locked" else "Block"
@@ -171,7 +215,12 @@ class FloatingWidgetView(
   }
 
   private fun setExpanded(expanded: Boolean) {
+    if (isExpanded == expanded) return
     isExpanded = expanded
+    if (expanded) {
+      renderedExpandedKey = null
+      latestInputs?.let { renderExpandedPanel(it) }
+    }
     collapsedContainer.visibility = if (expanded) View.GONE else View.VISIBLE
     expandedContainer.visibility = if (expanded) View.VISIBLE else View.GONE
     if (isAttached) {
@@ -206,18 +255,22 @@ class FloatingWidgetView(
           }
           if (moved && isAttached) {
             val metrics = context.resources.displayMetrics
-            layoutParams.x = (initialParamX + dx).coerceIn(0, (metrics.widthPixels - 120).coerceAtLeast(0))
-            layoutParams.y = (initialParamY + dy).coerceIn(48, (metrics.heightPixels - 160).coerceAtLeast(48))
+            val pillWidth = rootView.width.takeIf { it > 0 } ?: 140
+            val pillHeight = rootView.height.takeIf { it > 0 } ?: 110
+            layoutParams.x = (initialParamX + dx).coerceIn(0, (metrics.widthPixels - pillWidth).coerceAtLeast(0))
+            layoutParams.y = (initialParamY + dy).coerceIn(48, (metrics.heightPixels - pillHeight).coerceAtLeast(48))
             runCatching { windowManager.updateViewLayout(rootView, layoutParams) }
           }
           true
         }
-        MotionEvent.ACTION_UP -> {
-          if (!moved) {
+        MotionEvent.ACTION_UP,
+        MotionEvent.ACTION_CANCEL -> {
+          if (event.actionMasked == MotionEvent.ACTION_UP && !moved) {
             setExpanded(true)
-          } else {
+          } else if (moved) {
             onPositionCommitted(layoutParams.x, layoutParams.y)
           }
+          moved = false
           true
         }
         else -> false
